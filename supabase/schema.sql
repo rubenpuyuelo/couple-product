@@ -1,3 +1,8 @@
+-- LEGACY REFERENCE ONLY.
+-- Supabase migrations are now the source of truth for schema changes.
+-- Do not add new changes directly to this file.
+-- This file will be removed after full baseline equivalence is confirmed.
+
 create extension if not exists pgcrypto;
 
 create table if not exists public.push_device_tokens (

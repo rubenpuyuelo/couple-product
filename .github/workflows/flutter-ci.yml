@@ -4,6 +4,17 @@ on:
   push:
     branches:
       - main
+    paths:
+      - "lib/**"
+      - "test/**"
+      - "android/**"
+      - "assets/**"
+      - "pubspec.yaml"
+      - "pubspec.lock"
+      - "analysis_options.yaml"
+      - ".github/workflows/flutter-ci.yml"
+  # Do not filter pull_request with paths: protected checks must always finish,
+  # even when a PR only changes docs or backend files.
   pull_request:
     branches:
       - main
@@ -24,14 +35,69 @@ jobs:
     steps:
       - name: Check out repository
         uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - name: Detect Flutter-relevant changes
+        id: changes
+        shell: bash
+        run: |
+          set -euo pipefail
+
+          if [[ "${{ github.event_name }}" != "pull_request" ]]; then
+            echo "Push event reached this workflow; treating Flutter validation as required."
+            echo "flutter=true" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+
+          base_sha="${{ github.event.pull_request.base.sha }}"
+          git fetch --no-tags --prune origin "$base_sha"
+
+          changed_files="$(git diff --name-only --diff-filter=ACMRT "$base_sha" HEAD)"
+
+          echo "Changed files:"
+          if [[ -n "$changed_files" ]]; then
+            printf '%s\n' "$changed_files"
+          else
+            echo "(none)"
+          fi
+
+          flutter=false
+          while IFS= read -r file; do
+            case "$file" in
+              lib/*|test/*|android/*|assets/*|\
+              pubspec.yaml|pubspec.lock|analysis_options.yaml|\
+              .github/workflows/flutter-ci.yml)
+                flutter=true
+                break
+                ;;
+            esac
+          done <<< "$changed_files"
+
+          echo "Flutter validation required: $flutter"
+          echo "flutter=$flutter" >> "$GITHUB_OUTPUT"
+
+      # Backend/docs-only PRs keep the check present, but skip Flutter and Android work.
+      - name: Skip Flutter validation
+        if: steps.changes.outputs.flutter != 'true'
+        run: echo "No Flutter, Android, dependency, asset, or CI changes detected; skipping Flutter validation."
 
       - name: Set up Java
+        if: steps.changes.outputs.flutter == 'true'
         uses: actions/setup-java@v5
         with:
           distribution: temurin
           java-version: "17"
 
+      # Gradle caching is handled only here; setup-java and actions/cache are not also caching Gradle.
+      - name: Setup Gradle
+        if: steps.changes.outputs.flutter == 'true'
+        uses: gradle/actions/setup-gradle@v6
+        with:
+          cache-provider: basic
+
       - name: Set up Flutter
+        if: steps.changes.outputs.flutter == 'true'
         uses: subosito/flutter-action@v2
         with:
           flutter-version: "3.41.7"
@@ -39,21 +105,27 @@ jobs:
           cache: true
 
       - name: Show tool versions
+        if: steps.changes.outputs.flutter == 'true'
         run: |
           flutter --version
           java -version
 
       - name: Install dependencies
+        if: steps.changes.outputs.flutter == 'true'
         run: flutter pub get
 
       - name: Check formatting
+        if: steps.changes.outputs.flutter == 'true'
         run: dart format --output=none --set-exit-if-changed lib test
 
       - name: Analyze
-        run: flutter analyze
+        if: steps.changes.outputs.flutter == 'true'
+        run: flutter analyze --no-pub
 
       - name: Run tests
-        run: flutter test
+        if: steps.changes.outputs.flutter == 'true'
+        run: flutter test --no-pub
 
       - name: Build Android debug APK
-        run: flutter build apk --debug
+        if: steps.changes.outputs.flutter == 'true'
+        run: flutter build apk --debug --no-pub

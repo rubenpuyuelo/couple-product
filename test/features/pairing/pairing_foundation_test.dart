@@ -689,7 +689,12 @@ ProviderContainer _pairingContainer({
 }
 
 AuthIdentity _identity(String id) {
-  return AuthIdentity(id: id, email: '$id@example.com', isEmailConfirmed: true);
+  return AuthIdentity(
+    id: id,
+    email: '$id@example.com',
+    isEmailConfirmed: true,
+    isAnonymous: false,
+  );
 }
 
 PairingSnapshot _snapshot({Couple? couple, String profileId = 'user-1'}) {

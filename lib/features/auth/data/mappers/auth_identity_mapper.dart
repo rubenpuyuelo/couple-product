@@ -11,5 +11,6 @@ AuthIdentity? authIdentityFromSupabaseUser(User? user) {
     id: user.id,
     email: user.email,
     isEmailConfirmed: user.emailConfirmedAt != null,
+    isAnonymous: user.isAnonymous,
   );
 }

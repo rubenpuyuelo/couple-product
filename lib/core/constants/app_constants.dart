@@ -2,6 +2,17 @@ class AppRoutes {
   const AppRoutes._();
 
   static const home = '/';
+  static const configurationRequired = '/configuracion-requerida';
+  static const bootstrapping = '/iniciando';
+  static const login = '/auth/login';
+  static const register = '/auth/registro';
+  static const emailConfirmation = '/auth/confirmar-email';
+  static const pairing = '/pairing';
+  static const pairingCreate = '/pairing/crear';
+  static const pairingJoin = '/pairing/unirse';
+  static const pairingInvite = '/pairing/invitacion';
+  static const pairingError = '/pairing/error';
+  static const account = '/cuenta';
   static const countdown = '/contador';
   static const music = '/musica';
   static const calendar = '/calendario';

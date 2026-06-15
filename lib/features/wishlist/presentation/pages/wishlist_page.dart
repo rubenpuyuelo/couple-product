@@ -3,7 +3,6 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:intl/intl.dart';
 
 import '../../../../core/constants/app_constants.dart';
-import '../../../../core/constants/app_icon_assets.dart';
 import '../../../../core/services/push_notification_service.dart';
 import '../../domain/entities/wishlist_category.dart';
 import '../../domain/entities/wishlist_item.dart';
@@ -11,12 +10,16 @@ import '../../domain/repositories/wishlist_repository.dart';
 import '../controllers/wishlist_controller.dart';
 import '../../../shared/presentation/widgets/shared_loading_state.dart';
 import '../../../shared/presentation/widgets/plan_location_picker.dart';
+import '../forms/wishlist_item_form_result.dart';
+import '../forms/wishlist_schedule_form_result.dart';
 import '../mappers/wishlist_calendar_description.dart';
+import '../mappers/wishlist_saved_locations_mapper.dart';
 import '../theme/wishlist_visual_tokens.dart';
 import '../widgets/wishlist_background.dart';
 import '../widgets/wishlist_content_widgets.dart';
-import '../widgets/wishlist_form_components.dart';
 import '../widgets/wishlist_plan_jar.dart';
+import '../sheets/create_wishlist_item_sheet.dart';
+import '../sheets/schedule_wishlist_item_sheet.dart';
 
 class WishlistPage extends ConsumerStatefulWidget {
   const WishlistPage({super.key});
@@ -27,12 +30,12 @@ class WishlistPage extends ConsumerStatefulWidget {
 
 class _WishlistPageState extends ConsumerState<WishlistPage> {
   Future<void> _openAddSheet(WishlistCategory category) async {
-    final draft = await showModalBottomSheet<_WishlistDraft>(
+    final draft = await showModalBottomSheet<WishlistItemFormResult>(
       context: context,
       isScrollControlled: true,
       useSafeArea: true,
       backgroundColor: Colors.transparent,
-      builder: (context) => _WishlistItemSheet(category: category),
+      builder: (context) => CreateWishlistItemSheet(category: category),
     );
 
     if (draft == null) {
@@ -42,7 +45,7 @@ class _WishlistPageState extends ConsumerState<WishlistPage> {
     await _createWishlistItem(draft);
   }
 
-  Future<void> _createWishlistItem(_WishlistDraft draft) async {
+  Future<void> _createWishlistItem(WishlistItemFormResult draft) async {
     final title = draft.title.trim();
     if (title.isEmpty) {
       return;
@@ -71,12 +74,12 @@ class _WishlistPageState extends ConsumerState<WishlistPage> {
     WishlistItem item,
     List<PlanSavedLocation> savedLocations,
   ) async {
-    final draft = await showModalBottomSheet<_WishlistScheduleDraft>(
+    final draft = await showModalBottomSheet<WishlistScheduleFormResult>(
       context: context,
       isScrollControlled: true,
       useSafeArea: true,
       backgroundColor: Colors.transparent,
-      builder: (context) => _ScheduleWishlistSheet(
+      builder: (context) => ScheduleWishlistItemSheet(
         item: item,
         savedLocations: savedLocations,
       ),
@@ -91,7 +94,7 @@ class _WishlistPageState extends ConsumerState<WishlistPage> {
 
   Future<void> _scheduleWishlistItem(
     WishlistItem item,
-    _WishlistScheduleDraft draft,
+    WishlistScheduleFormResult draft,
   ) async {
     final description = wishlistCalendarDescriptionFor(
       item: item,
@@ -180,7 +183,7 @@ class _WishlistPageState extends ConsumerState<WishlistPage> {
     }
 
     final planningState = wishlistState.planningState;
-    final savedLocations = _planSavedLocationsFromWishlist(planningState);
+    final savedLocations = planSavedLocationsFromWishlist(planningState);
     final items = wishlistState.items;
 
     return Stack(
@@ -229,318 +232,4 @@ class _WishlistPageState extends ConsumerState<WishlistPage> {
       ],
     );
   }
-}
-
-class _WishlistItemSheet extends StatefulWidget {
-  const _WishlistItemSheet({required this.category});
-
-  final WishlistCategory category;
-
-  @override
-  State<_WishlistItemSheet> createState() => _WishlistItemSheetState();
-}
-
-class _WishlistItemSheetState extends State<_WishlistItemSheet> {
-  late final TextEditingController _titleController;
-  late final TextEditingController _notesController;
-  bool _submitting = false;
-
-  @override
-  void initState() {
-    super.initState();
-    _titleController = TextEditingController();
-    _notesController = TextEditingController();
-  }
-
-  @override
-  void dispose() {
-    _titleController.dispose();
-    _notesController.dispose();
-    super.dispose();
-  }
-
-  void _save() {
-    if (_submitting) {
-      return;
-    }
-    final title = _titleController.text.trim();
-    if (title.isEmpty) {
-      ScaffoldMessenger.of(context).showSnackBar(
-        const SnackBar(content: Text('El titulo es obligatorio.')),
-      );
-      return;
-    }
-
-    setState(() => _submitting = true);
-    FocusManager.instance.primaryFocus?.unfocus();
-    Navigator.of(context).pop(
-      _WishlistDraft(
-        category: widget.category,
-        title: title,
-        notes: _notesController.text,
-      ),
-    );
-  }
-
-  @override
-  Widget build(BuildContext context) {
-    return LeatherPaperSheet(
-      title: widget.category.addLabel,
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.stretch,
-        children: <Widget>[
-          WishlistTextField(
-            controller: _titleController,
-            label: 'Titulo',
-            icon: widget.category.icon,
-            textCapitalization: TextCapitalization.sentences,
-          ),
-          const SizedBox(height: 12),
-          WishlistTextField(
-            controller: _notesController,
-            label: 'Notas opcionales',
-            icon: Icons.notes_rounded,
-            minLines: 3,
-            maxLines: 5,
-            textCapitalization: TextCapitalization.sentences,
-          ),
-          const SizedBox(height: 18),
-          LeatherWideButton(
-            onPressed: _submitting ? null : _save,
-            icon: const Icon(Icons.save_outlined),
-            label: const Text('Guardar'),
-          ),
-        ],
-      ),
-    );
-  }
-}
-
-class _ScheduleWishlistSheet extends StatefulWidget {
-  const _ScheduleWishlistSheet({
-    required this.item,
-    required this.savedLocations,
-  });
-
-  final WishlistItem item;
-  final List<PlanSavedLocation> savedLocations;
-
-  @override
-  State<_ScheduleWishlistSheet> createState() => _ScheduleWishlistSheetState();
-}
-
-class _ScheduleWishlistSheetState extends State<_ScheduleWishlistSheet> {
-  late final TextEditingController _locationController;
-  late final TextEditingController _notesController;
-  late DateTime _selectedDate;
-  late TimeOfDay _selectedTime;
-  PlanMapSelection? _mapSelection;
-  bool _submitting = false;
-
-  @override
-  void initState() {
-    super.initState();
-    _locationController = TextEditingController();
-    _notesController = TextEditingController(text: widget.item.notes ?? '');
-    _selectedDate = DateTime.now();
-    final now = TimeOfDay.now();
-    _selectedTime = TimeOfDay(hour: now.hour, minute: now.minute);
-  }
-
-  @override
-  void dispose() {
-    _locationController.dispose();
-    _notesController.dispose();
-    super.dispose();
-  }
-
-  Future<void> _pickDate() async {
-    final picked = await showDatePicker(
-      context: context,
-      initialDate: _selectedDate,
-      firstDate: DateTime(2025, 12),
-      lastDate: DateTime(DateTime.now().year + 10, 12, 31),
-      builder: (context, child) => WishlistPickerTheme(child: child),
-    );
-
-    if (picked == null || !mounted) {
-      return;
-    }
-
-    setState(() => _selectedDate = picked);
-  }
-
-  Future<void> _pickTime() async {
-    final picked = await showTimePicker(
-      context: context,
-      initialTime: _selectedTime,
-      builder: (context, child) => WishlistPickerTheme(child: child),
-    );
-
-    if (picked == null || !mounted) {
-      return;
-    }
-
-    setState(() => _selectedTime = picked);
-  }
-
-  Future<void> _pickMapPosition() async {
-    final picked = await showModalBottomSheet<PlanMapSelection>(
-      context: context,
-      isScrollControlled: true,
-      useSafeArea: true,
-      backgroundColor: Colors.transparent,
-      builder: (context) {
-        return PlanLocationPickerSheet(
-          title: 'Posicion del plan',
-          initialSelection: _mapSelection,
-          savedLocations: widget.savedLocations,
-        );
-      },
-    );
-
-    if (picked == null || !mounted) {
-      return;
-    }
-
-    setState(() {
-      _mapSelection = picked;
-      final label = picked.label;
-      if (label != null && label.isNotEmpty) {
-        _locationController.text = label;
-      }
-    });
-  }
-
-  void _save() {
-    if (_submitting) {
-      return;
-    }
-    if (_locationController.text.trim().isEmpty) {
-      ScaffoldMessenger.of(context).showSnackBar(
-        const SnackBar(content: Text('El lugar es obligatorio.')),
-      );
-      return;
-    }
-
-    setState(() => _submitting = true);
-    FocusManager.instance.primaryFocus?.unfocus();
-    Navigator.of(context).pop(
-      _WishlistScheduleDraft(
-        date: _selectedDate,
-        eventTime: _selectedTime,
-        location: _locationController.text,
-        notes: _notesController.text,
-        mapSelection: _mapSelection,
-      ),
-    );
-  }
-
-  @override
-  Widget build(BuildContext context) {
-    return LeatherPaperSheet(
-      title: widget.item.title,
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.stretch,
-        children: <Widget>[
-          Row(
-            children: <Widget>[
-              Expanded(
-                child: PickerButton(
-                  icon: Icons.date_range_outlined,
-                  assetIcon: AppIconAssets.elegirFecha,
-                  label: DateFormat('dd/MM/yyyy').format(_selectedDate),
-                  onPressed: _pickDate,
-                ),
-              ),
-              const SizedBox(width: 10),
-              Expanded(
-                child: PickerButton(
-                  icon: Icons.schedule_rounded,
-                  label: _selectedTime.format(context),
-                  onPressed: _pickTime,
-                ),
-              ),
-            ],
-          ),
-          const SizedBox(height: 12),
-          WishlistTextField(
-            controller: _locationController,
-            label: 'Lugar',
-            icon: Icons.place_outlined,
-            textCapitalization: TextCapitalization.words,
-          ),
-          const SizedBox(height: 12),
-          PickerButton(
-            icon: Icons.add_location_alt_outlined,
-            assetIcon: AppIconAssets.precisionUbicacion,
-            label: _mapSelection == null
-                ? 'Elegir posicion en mapa'
-                : 'Posicion guardada',
-            onPressed: _pickMapPosition,
-          ),
-          const SizedBox(height: 12),
-          WishlistTextField(
-            controller: _notesController,
-            label: 'Descripcion opcional',
-            icon: Icons.notes_outlined,
-            minLines: 3,
-            maxLines: 5,
-            textCapitalization: TextCapitalization.sentences,
-          ),
-          const SizedBox(height: 18),
-          LeatherWideButton(
-            onPressed: _submitting ? null : _save,
-            icon: const Icon(Icons.event_available_rounded),
-            label: const Text('Anadir al calendario'),
-          ),
-        ],
-      ),
-    );
-  }
-}
-
-List<PlanSavedLocation> _planSavedLocationsFromWishlist(
-  WishlistPlanningState planningState,
-) {
-  return planningState.savedLocations
-      .map(
-        (location) => PlanSavedLocation(
-          label: location.label,
-          detail: location.detail,
-          selection: PlanMapSelection(
-            latitude: location.latitude,
-            longitude: location.longitude,
-          ),
-        ),
-      )
-      .toList(growable: false);
-}
-
-class _WishlistDraft {
-  const _WishlistDraft({
-    required this.category,
-    required this.title,
-    required this.notes,
-  });
-
-  final WishlistCategory category;
-  final String title;
-  final String notes;
-}
-
-class _WishlistScheduleDraft {
-  const _WishlistScheduleDraft({
-    required this.date,
-    required this.eventTime,
-    required this.location,
-    required this.notes,
-    required this.mapSelection,
-  });
-
-  final DateTime date;
-  final TimeOfDay eventTime;
-  final String location;
-  final String notes;
-  final PlanMapSelection? mapSelection;
 }

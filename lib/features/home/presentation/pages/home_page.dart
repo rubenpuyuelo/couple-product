@@ -186,6 +186,15 @@ class _HomePageState extends State<HomePage> {
             ),
           ],
         ),
+        Positioned(
+          right: 16,
+          top: 10,
+          child: IconButton.filledTonal(
+            tooltip: 'Cuenta',
+            onPressed: () => context.push(AppRoutes.account),
+            icon: const Icon(Icons.account_circle_rounded),
+          ),
+        ),
         const Positioned(right: 8, bottom: 0, child: _FloatingBottomMark()),
       ],
     );

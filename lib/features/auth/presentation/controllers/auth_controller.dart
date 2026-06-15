@@ -63,7 +63,9 @@ class AuthController extends Notifier<AuthState> {
         );
       } else {
         state = state.copyWith(
-          phase: AuthPhase.authenticated,
+          phase: result.identity?.isEmailConfirmed ?? false
+              ? AuthPhase.authenticated
+              : AuthPhase.pendingEmailConfirmation,
           identity: result.identity,
           error: null,
         );
@@ -100,7 +102,9 @@ class AuthController extends Notifier<AuthState> {
       );
       if (!_disposed && version == _operationVersion) {
         state = state.copyWith(
-          phase: AuthPhase.authenticated,
+          phase: identity.isEmailConfirmed
+              ? AuthPhase.authenticated
+              : AuthPhase.pendingEmailConfirmation,
           identity: identity,
           error: null,
         );
@@ -162,6 +166,13 @@ class AuthController extends Notifier<AuthState> {
       if (_disposed) {
         return;
       }
+      if (identity?.isAnonymous ?? false) {
+        await repository.signOut();
+        if (!_disposed) {
+          state = AuthState.signedOut();
+        }
+        return;
+      }
       _applyIdentity(identity);
       _subscription = repository.observeIdentity().listen(
         _applyIdentity,
@@ -190,8 +201,14 @@ class AuthController extends Notifier<AuthState> {
       state = AuthState.signedOut();
       return;
     }
+    if (identity.isAnonymous) {
+      unawaited(signOut());
+      return;
+    }
     state = state.copyWith(
-      phase: AuthPhase.authenticated,
+      phase: identity.isEmailConfirmed
+          ? AuthPhase.authenticated
+          : AuthPhase.pendingEmailConfirmation,
       identity: identity,
       error: null,
     );

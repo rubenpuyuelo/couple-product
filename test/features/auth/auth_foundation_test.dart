@@ -25,6 +25,7 @@ void main() {
             id: 'user-1',
             email: 'user@example.com',
             isEmailConfirmed: true,
+            isAnonymous: false,
           ));
     });
 
@@ -342,6 +343,7 @@ AuthIdentity _identity(String id) {
     id: id,
     email: '$id@example.com',
     isEmailConfirmed: true,
+    isAnonymous: false,
   );
 }
 

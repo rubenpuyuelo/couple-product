@@ -14,25 +14,20 @@ class SupabaseAccess {
   }
 
   static Future<User> ensureUser(SupabaseClient client) async {
+    return requireAuthenticatedUser(client);
+  }
+
+  static Future<User> requireAuthenticatedUser(SupabaseClient client) async {
     final currentUser = client.auth.currentUser;
-    if (currentUser != null) {
-      return currentUser;
+    if (currentUser == null) {
+      throw StateError('Authentication required.');
     }
 
-    try {
-      final response = await client.auth.signInAnonymously();
-      final user = response.user ?? client.auth.currentUser;
-      if (user != null) {
-        return user;
-      }
-    } on AuthException catch (error) {
-      throw StateError(
-        'No se pudo iniciar sesion anonima en Supabase: ${error.message}',
-      );
+    if (currentUser.isAnonymous) {
+      await client.auth.signOut();
+      throw StateError('Anonymous sessions are not allowed.');
     }
 
-    throw StateError(
-      'No se pudo iniciar sesion anonima. Activa Anonymous Sign-Ins en Supabase.',
-    );
+    return currentUser;
   }
 }

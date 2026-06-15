@@ -813,8 +813,7 @@ class _TodayMemoryCard extends StatelessWidget {
         return StreamBuilder<List<Map<String, dynamic>>>(
           stream: session.client
               .from(SupabaseTables.calendarDayMemories)
-              .stream(primaryKey: <String>['id'])
-              .order('memory_date'),
+              .stream(primaryKey: <String>['id']).order('memory_date'),
           builder: (context, memorySnapshot) {
             final memory = _todayMemoryFromRows(
               memorySnapshot.data ?? const <Map<String, dynamic>>[],
@@ -826,8 +825,7 @@ class _TodayMemoryCard extends StatelessWidget {
             return StreamBuilder<List<Map<String, dynamic>>>(
               stream: session.client
                   .from(SupabaseTables.calendarEvents)
-                  .stream(primaryKey: <String>['id'])
-                  .order('event_date'),
+                  .stream(primaryKey: <String>['id']).order('event_date'),
               builder: (context, eventSnapshot) {
                 final location = _locationForMemoryDate(
                   memory.memoryDate,
@@ -966,10 +964,10 @@ class _TodayMemorySurface extends StatelessWidget {
                       maxLines: 2,
                       overflow: TextOverflow.ellipsis,
                       style: Theme.of(context).textTheme.bodyMedium?.copyWith(
-                        color: _inkBrown.withValues(alpha: .72),
-                        fontWeight: FontWeight.w800,
-                        height: 1.18,
-                      ),
+                            color: _inkBrown.withValues(alpha: .72),
+                            fontWeight: FontWeight.w800,
+                            height: 1.18,
+                          ),
                     ),
                     if (memory.note != null) ...<Widget>[
                       const SizedBox(height: 6),
@@ -978,10 +976,10 @@ class _TodayMemorySurface extends StatelessWidget {
                         maxLines: 2,
                         overflow: TextOverflow.ellipsis,
                         style: Theme.of(context).textTheme.bodySmall?.copyWith(
-                          color: _inkBrown.withValues(alpha: .64),
-                          fontWeight: FontWeight.w700,
-                          height: 1.18,
-                        ),
+                              color: _inkBrown.withValues(alpha: .64),
+                              fontWeight: FontWeight.w700,
+                              height: 1.18,
+                            ),
                       ),
                     ],
                     if (memory.songLabel != null ||
@@ -1048,10 +1046,10 @@ class _TodayMemoryPill extends StatelessWidget {
                 maxLines: 1,
                 overflow: TextOverflow.ellipsis,
                 style: Theme.of(context).textTheme.labelSmall?.copyWith(
-                  color: _paperSoft,
-                  fontWeight: FontWeight.w900,
-                  letterSpacing: 0,
-                ),
+                      color: _paperSoft,
+                      fontWeight: FontWeight.w900,
+                      letterSpacing: 0,
+                    ),
               ),
             ),
           ],
@@ -1151,8 +1149,7 @@ class _HomeCountdownStripState extends State<_HomeCountdownStrip> {
                   : <Map<String, dynamic>>[initialRow],
               stream: session.client
                   .from(SupabaseTables.sharedCountdowns)
-                  .stream(primaryKey: <String>['id'])
-                  .eq('id', 'main'),
+                  .stream(primaryKey: <String>['id']).eq('id', 'main'),
               builder: (context, countdownSnapshot) {
                 if (countdownSnapshot.connectionState ==
                         ConnectionState.waiting &&
@@ -1265,9 +1262,8 @@ class _CountdownCard extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final effective = remaining == null || remaining!.isNegative
-        ? Duration.zero
-        : remaining!;
+    final effective =
+        remaining == null || remaining!.isNegative ? Duration.zero : remaining!;
     final days = effective.inDays;
     final hours = effective.inHours.remainder(24);
     final minutes = effective.inMinutes.remainder(60);
@@ -1366,9 +1362,9 @@ class _CountdownCard extends StatelessWidget {
                       Text(
                         subtitle,
                         style: Theme.of(context).textTheme.bodySmall?.copyWith(
-                          color: _mistBlue.withValues(alpha: .88),
-                          fontWeight: FontWeight.w700,
-                        ),
+                              color: _mistBlue.withValues(alpha: .88),
+                              fontWeight: FontWeight.w700,
+                            ),
                       ),
                     ],
                     const SizedBox(height: 18),
@@ -1376,9 +1372,9 @@ class _CountdownCard extends StatelessWidget {
                       Text(
                         'Cuando pongais fecha, la cuenta atras aparecera aqui.',
                         style: Theme.of(context).textTheme.bodyMedium?.copyWith(
-                          color: _mistBlue.withValues(alpha: .88),
-                          fontWeight: FontWeight.w700,
-                        ),
+                              color: _mistBlue.withValues(alpha: .88),
+                              fontWeight: FontWeight.w700,
+                            ),
                       )
                     else
                       Row(
@@ -1618,8 +1614,7 @@ class _HomeMemory {
 
   factory _HomeMemory.fromMap(Map<String, dynamic> row) {
     return _HomeMemory(
-      memoryDate:
-          _homeDateOrNull(row['memory_date']) ??
+      memoryDate: _homeDateOrNull(row['memory_date']) ??
           DateTime.fromMillisecondsSinceEpoch(0),
       photoPath: _homeTrimmedOrNull(row['photo_path'] as String?),
       note: _homeTrimmedOrNull(row['memory_note'] as String?),
@@ -1631,18 +1626,17 @@ class _HomeMemory {
 
 _HomeMemory? _todayMemoryFromRows(List<Map<String, dynamic>> rows) {
   final today = DateTime.now();
-  final candidates =
-      rows
-          .map(_HomeMemory.fromMap)
-          .where(
-            (memory) =>
-                memory.memoryDate.day == today.day &&
-                memory.memoryDate.isBefore(
-                  DateTime(today.year, today.month, today.day),
-                ),
-          )
-          .toList()
-        ..sort((a, b) => b.memoryDate.compareTo(a.memoryDate));
+  final candidates = rows
+      .map(_HomeMemory.fromMap)
+      .where(
+        (memory) =>
+            memory.memoryDate.day == today.day &&
+            memory.memoryDate.isBefore(
+              DateTime(today.year, today.month, today.day),
+            ),
+      )
+      .toList()
+    ..sort((a, b) => b.memoryDate.compareTo(a.memoryDate));
 
   if (candidates.isEmpty) {
     return null;
@@ -1678,8 +1672,7 @@ String _memoryDistanceLabel(DateTime memoryDate) {
     memoryDate.month,
     memoryDate.day,
   );
-  var months =
-      (cleanToday.year - cleanMemory.year) * 12 +
+  var months = (cleanToday.year - cleanMemory.year) * 12 +
       cleanToday.month -
       cleanMemory.month;
   if (cleanToday.day < cleanMemory.day) {

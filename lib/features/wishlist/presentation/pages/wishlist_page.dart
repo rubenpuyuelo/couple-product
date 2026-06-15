@@ -4,15 +4,14 @@ import 'dart:math' as math;
 import 'package:flutter/material.dart';
 import 'package:google_fonts/google_fonts.dart';
 import 'package:intl/intl.dart';
-import 'package:supabase_flutter/supabase_flutter.dart';
 
 import '../../../../core/constants/app_constants.dart';
 import '../../../../core/constants/app_icon_assets.dart';
 import '../../../../core/services/push_notification_service.dart';
-import '../../../../supabase/supabase_access.dart';
-import '../../../../supabase/supabase_tables.dart';
+import '../../data/wishlist_repository_factory.dart';
 import '../../domain/entities/wishlist_category.dart';
 import '../../domain/entities/wishlist_item.dart';
+import '../../domain/repositories/wishlist_repository.dart';
 import '../../../shared/presentation/widgets/app_asset_icon.dart';
 import '../../../shared/presentation/widgets/shared_loading_state.dart';
 import '../../../shared/presentation/widgets/plan_location_picker.dart';
@@ -92,37 +91,17 @@ class WishlistPage extends StatefulWidget {
 }
 
 class _WishlistPageState extends State<WishlistPage> {
-  late final Future<_WishlistSession?> _sessionFuture;
+  late final Future<WishlistRepository?> _repositoryFuture;
   bool _saving = false;
 
   @override
   void initState() {
     super.initState();
-    _sessionFuture = _createSession();
-  }
-
-  Future<_WishlistSession?> _createSession() async {
-    final client = SupabaseAccess.clientOrNull;
-    if (client == null) {
-      return null;
-    }
-
-    final user = await SupabaseAccess.ensureUser(client);
-    return _WishlistSession(client: client, user: user);
-  }
-
-  DateTime? _parseDate(Object? value) {
-    if (value is DateTime) {
-      return value;
-    }
-    if (value is String) {
-      return DateTime.tryParse(value);
-    }
-    return null;
+    _repositoryFuture = createWishlistRepository();
   }
 
   Future<void> _openAddSheet(
-    _WishlistSession session,
+    WishlistRepository repository,
     WishlistCategory category,
   ) async {
     final draft = await showModalBottomSheet<_WishlistDraft>(
@@ -137,11 +116,11 @@ class _WishlistPageState extends State<WishlistPage> {
       return;
     }
 
-    await _createWishlistItem(session, draft);
+    await _createWishlistItem(repository, draft);
   }
 
   Future<void> _createWishlistItem(
-    _WishlistSession session,
+    WishlistRepository repository,
     _WishlistDraft draft,
   ) async {
     final title = draft.title.trim();
@@ -151,13 +130,10 @@ class _WishlistPageState extends State<WishlistPage> {
 
     setState(() => _saving = true);
     try {
-      await session.client.from(SupabaseTables.wishlistItems).insert(
-        <String, dynamic>{
-          'user_id': session.user.id,
-          'category': draft.category.persistedValue,
-          'title': title,
-          'notes': _trimmedOrNull(draft.notes),
-        },
+      await repository.createItem(
+        category: draft.category,
+        title: title,
+        notes: draft.notes,
       );
     } catch (error) {
       _showError('No se pudo guardar: $error');
@@ -169,21 +145,18 @@ class _WishlistPageState extends State<WishlistPage> {
   }
 
   Future<void> _deleteWishlistItem(
-    _WishlistSession session,
+    WishlistRepository repository,
     WishlistItem item,
   ) async {
     try {
-      await session.client
-          .from(SupabaseTables.wishlistItems)
-          .delete()
-          .eq('id', item.id);
+      await repository.deleteItem(item);
     } catch (error) {
       _showError('No se pudo borrar: $error');
     }
   }
 
   Future<void> _openScheduleSheet(
-    _WishlistSession session,
+    WishlistRepository repository,
     WishlistItem item,
     List<PlanSavedLocation> savedLocations,
   ) async {
@@ -202,121 +175,31 @@ class _WishlistPageState extends State<WishlistPage> {
       return;
     }
 
-    await _scheduleWishlistItem(session, item, draft);
+    await _scheduleWishlistItem(repository, item, draft);
   }
 
   Future<void> _scheduleWishlistItem(
-    _WishlistSession session,
+    WishlistRepository repository,
     WishlistItem item,
     _WishlistScheduleDraft draft,
   ) async {
     setState(() => _saving = true);
     final description = _calendarDescriptionFor(item, draft);
-    final location = draft.location.trim();
-    final eventTime = _formatEventTimeKey(draft.eventTime);
-    final eventDate = _formatDateKey(draft.date);
-    final sourceKey = _wishlistSourceKey(item.id);
 
     try {
-      final payload = <String, dynamic>{
-        'user_id': session.user.id,
-        'title': item.title,
-        'notes': description.isEmpty ? null : description,
-        'event_time': eventTime,
-        'location': location.isEmpty ? null : location,
-        'latitude': draft.mapSelection?.latitude,
-        'longitude': draft.mapSelection?.longitude,
-        'event_date': eventDate,
-        'end_date': eventDate,
-        'source_key': sourceKey,
-      };
-
-      Map<String, dynamic> inserted;
-      try {
-        final existing = await session.client
-            .from(SupabaseTables.calendarEvents)
-            .select('id')
-            .eq('source_key', sourceKey)
-            .maybeSingle();
-
-        if (existing == null) {
-          inserted = await session.client
-              .from(SupabaseTables.calendarEvents)
-              .insert(payload)
-              .select('id')
-              .single();
-        } else {
-          inserted = await session.client
-              .from(SupabaseTables.calendarEvents)
-              .update(payload)
-              .eq('id', existing['id'])
-              .select('id')
-              .single();
-        }
-      } catch (error) {
-        final errorText = error.toString().toLowerCase();
-        final missingSourceKeyColumn = errorText.contains('source_key');
-        final missingEndDateColumn = errorText.contains('end_date');
-        final missingEventTimeColumn = errorText.contains('event_time');
-        final missingLocationColumn = errorText.contains('location');
-        final missingLatitudeColumn = errorText.contains('latitude');
-        final missingLongitudeColumn = errorText.contains('longitude');
-        if (!missingSourceKeyColumn &&
-            !missingEndDateColumn &&
-            !missingEventTimeColumn &&
-            !missingLocationColumn &&
-            !missingLatitudeColumn &&
-            !missingLongitudeColumn) {
-          rethrow;
-        }
-
-        final fallbackPayload = Map<String, dynamic>.from(payload);
-        if (missingSourceKeyColumn) {
-          fallbackPayload.remove('source_key');
-        }
-        if (missingEndDateColumn) {
-          fallbackPayload.remove('end_date');
-        }
-        if (missingEventTimeColumn || missingLocationColumn) {
-          fallbackPayload
-            ..remove('event_time')
-            ..remove('location');
-          fallbackPayload['notes'] = _legacyEventNotes(
-            timeLabel: eventTime,
-            location: location,
-            description: description,
-          );
-        }
-        if (missingLatitudeColumn || missingLongitudeColumn) {
-          fallbackPayload
-            ..remove('latitude')
-            ..remove('longitude');
-        }
-
-        final plannedEventId = item.plannedEventId;
-        if (plannedEventId != null && plannedEventId.isNotEmpty) {
-          inserted = await session.client
-              .from(SupabaseTables.calendarEvents)
-              .update(fallbackPayload)
-              .eq('id', plannedEventId)
-              .select('id')
-              .single();
-        } else {
-          inserted = await session.client
-              .from(SupabaseTables.calendarEvents)
-              .insert(fallbackPayload)
-              .select('id')
-              .single();
-        }
-      }
-
-      await session.client.from(SupabaseTables.wishlistItems).update(
-        <String, dynamic>{
-          'planned_event_id': inserted['id'],
-          'planned_for': eventDate,
-          'updated_at': DateTime.now().toUtc().toIso8601String(),
-        },
-      ).eq('id', item.id);
+      await repository.scheduleItem(
+        item: item,
+        schedule: WishlistSchedule(
+          date: draft.date,
+          hour: draft.eventTime.hour,
+          minute: draft.eventTime.minute,
+          location: draft.location,
+          notes: draft.notes,
+          description: description,
+          latitude: draft.mapSelection?.latitude,
+          longitude: draft.mapSelection?.longitude,
+        ),
+      );
 
       await PushNotificationService.instance.notifyPartner(
         kind: PartnerNotificationKind.planCreated,
@@ -344,8 +227,8 @@ class _WishlistPageState extends State<WishlistPage> {
 
   @override
   Widget build(BuildContext context) {
-    return FutureBuilder<_WishlistSession?>(
-      future: _sessionFuture,
+    return FutureBuilder<WishlistRepository?>(
+      future: _repositoryFuture,
       builder: (context, snapshot) {
         if (snapshot.connectionState != ConnectionState.done) {
           return const SharedLoadingState(
@@ -364,8 +247,8 @@ class _WishlistPageState extends State<WishlistPage> {
           );
         }
 
-        final session = snapshot.data;
-        if (session == null) {
+        final repository = snapshot.data;
+        if (repository == null) {
           return const _CenteredState(
             icon: Icons.cloud_off_outlined,
             title: 'Supabase no configurado',
@@ -374,10 +257,8 @@ class _WishlistPageState extends State<WishlistPage> {
           );
         }
 
-        return StreamBuilder<List<Map<String, dynamic>>>(
-          stream: session.client
-              .from(SupabaseTables.wishlistItems)
-              .stream(primaryKey: <String>['id']).order('created_at'),
+        return StreamBuilder<List<WishlistItem>>(
+          stream: repository.observeItems(),
           builder: (context, wishlistSnapshot) {
             if (wishlistSnapshot.hasError) {
               return const _CenteredState(
@@ -397,37 +278,15 @@ class _WishlistPageState extends State<WishlistPage> {
               );
             }
 
-            final items = wishlistSnapshot.data!
-                .map((row) => _wishlistItemFromRow(row, _parseDate))
-                .toList()
-              ..sort((a, b) => b.createdAt.compareTo(a.createdAt));
+            final items = wishlistSnapshot.data!;
 
-            return StreamBuilder<List<Map<String, dynamic>>>(
-              stream: session.client
-                  .from(SupabaseTables.calendarEvents)
-                  .stream(primaryKey: <String>['id']).order('event_date'),
+            return StreamBuilder<WishlistPlanningState>(
+              stream: repository.observePlanningState(),
               builder: (context, calendarSnapshot) {
-                final calendarRows =
-                    calendarSnapshot.data ?? const <Map<String, dynamic>>[];
-                final calendarEventIds = calendarRows
-                    .map((row) => (row['id'] as String?)?.trim())
-                    .whereType<String>()
-                    .where((id) => id.isNotEmpty)
-                    .toSet();
-                final calendarSourceKeys = calendarRows
-                    .map((row) => (row['source_key'] as String?)?.trim())
-                    .whereType<String>()
-                    .where((sourceKey) => sourceKey.isNotEmpty)
-                    .toSet();
+                final planningState =
+                    calendarSnapshot.data ?? WishlistPlanningState.empty;
                 final savedLocations =
-                    _savedLocationsFromCalendarRows(calendarRows);
-
-                bool isPlanned(WishlistItem item) {
-                  final plannedEventId = item.plannedEventId;
-                  return (plannedEventId != null &&
-                          calendarEventIds.contains(plannedEventId)) ||
-                      calendarSourceKeys.contains(_wishlistSourceKey(item.id));
-                }
+                    _planSavedLocationsFromWishlist(planningState);
 
                 return Stack(
                   children: <Widget>[
@@ -454,22 +313,22 @@ class _WishlistPageState extends State<WishlistPage> {
                                     child: _WishlistSection(
                                       category: category,
                                       isSaving: _saving,
-                                      isPlanned: isPlanned,
+                                      isPlanned: planningState.isPlanned,
                                       items: items
                                           .where((item) =>
                                               item.category == category)
                                           .toList(),
                                       onAdd: () => _openAddSheet(
-                                        session,
+                                        repository,
                                         category,
                                       ),
                                       onSchedule: (item) => _openScheduleSheet(
-                                        session,
+                                        repository,
                                         item,
                                         savedLocations,
                                       ),
                                       onDelete: (item) => _deleteWishlistItem(
-                                        session,
+                                        repository,
                                         item,
                                       ),
                                     ),
@@ -1957,78 +1816,21 @@ class _CenteredState extends StatelessWidget {
   }
 }
 
-String _formatDateKey(DateTime date) {
-  return DateFormat('yyyy-MM-dd').format(date);
-}
-
-String _formatEventTimeKey(TimeOfDay time) {
-  final hour = time.hour.toString().padLeft(2, '0');
-  final minute = time.minute.toString().padLeft(2, '0');
-  return '$hour:$minute';
-}
-
-String _wishlistSourceKey(String itemId) {
-  return 'wishlist_$itemId';
-}
-
-String? _trimmedOrNull(String? value) {
-  final trimmed = value?.trim();
-  if (trimmed == null || trimmed.isEmpty) {
-    return null;
-  }
-  return trimmed;
-}
-
-double? _doubleOrNull(Object? value) {
-  if (value is double) {
-    return value;
-  }
-  if (value is int) {
-    return value.toDouble();
-  }
-  if (value is num) {
-    return value.toDouble();
-  }
-  if (value is String) {
-    return double.tryParse(value.trim());
-  }
-  return null;
-}
-
-List<PlanSavedLocation> _savedLocationsFromCalendarRows(
-  List<Map<String, dynamic>> rows,
+List<PlanSavedLocation> _planSavedLocationsFromWishlist(
+  WishlistPlanningState planningState,
 ) {
-  final byKey = <String, PlanSavedLocation>{};
-  for (final row in rows) {
-    final latitude = _doubleOrNull(row['latitude']);
-    final longitude = _doubleOrNull(row['longitude']);
-    if (latitude == null || longitude == null) {
-      continue;
-    }
-
-    final location = _trimmedOrNull(row['location'] as String?);
-    final title = _trimmedOrNull(row['title'] as String?) ?? 'Plan';
-    final label = location ?? title;
-    final normalizedLabel = label.toLowerCase();
-    final coordinateKey =
-        '${latitude.toStringAsFixed(5)},${longitude.toStringAsFixed(5)}';
-    final key = normalizedLabel.isEmpty ? coordinateKey : normalizedLabel;
-    byKey.putIfAbsent(
-      key,
-      () => PlanSavedLocation(
-        label: label,
-        detail: title == label ? null : title,
-        selection: PlanMapSelection(
-          latitude: latitude,
-          longitude: longitude,
+  return planningState.savedLocations
+      .map(
+        (location) => PlanSavedLocation(
+          label: location.label,
+          detail: location.detail,
+          selection: PlanMapSelection(
+            latitude: location.latitude,
+            longitude: location.longitude,
+          ),
         ),
-      ),
-    );
-  }
-
-  final locations = byKey.values.toList()
-    ..sort((a, b) => a.label.toLowerCase().compareTo(b.label.toLowerCase()));
-  return locations;
+      )
+      .toList(growable: false);
 }
 
 String _calendarDescriptionFor(
@@ -2045,41 +1847,6 @@ String _calendarDescriptionFor(
     lines.add(draftNotes);
   }
   return lines.join('\n');
-}
-
-String _legacyEventNotes({
-  required String timeLabel,
-  required String location,
-  required String description,
-}) {
-  final lines = <String>[
-    'Hora: $timeLabel',
-    'Lugar: ${location.trim()}',
-  ];
-  final trimmedDescription = description.trim();
-  if (trimmedDescription.isNotEmpty) {
-    lines.add('Notas: $trimmedDescription');
-  }
-  return lines.join('\n');
-}
-
-WishlistItem _wishlistItemFromRow(
-  Map<String, dynamic> row,
-  DateTime? Function(Object?) parseDate,
-) {
-  final createdAtRaw = row['created_at'] as String?;
-  final createdAt = DateTime.tryParse(createdAtRaw ?? '') ??
-      DateTime.fromMillisecondsSinceEpoch(0);
-  return WishlistItem(
-    id: row['id'] as String? ?? '',
-    userId: row['user_id'] as String? ?? '',
-    category: WishlistCategory.fromPersistedValue(row['category'] as String?),
-    title: row['title'] as String? ?? 'Wishlist',
-    notes: _trimmedOrNull(row['notes'] as String?),
-    plannedEventId: _trimmedOrNull(row['planned_event_id'] as String?),
-    plannedFor: parseDate(row['planned_for']),
-    createdAt: createdAt,
-  );
 }
 
 class _WishlistDraft {
@@ -2108,14 +1875,4 @@ class _WishlistScheduleDraft {
   final String location;
   final String notes;
   final PlanMapSelection? mapSelection;
-}
-
-class _WishlistSession {
-  const _WishlistSession({
-    required this.client,
-    required this.user,
-  });
-
-  final SupabaseClient client;
-  final User user;
 }

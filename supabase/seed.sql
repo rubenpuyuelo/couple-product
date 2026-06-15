@@ -1,0 +1,5 @@
+-- Seed intentionally left empty for the legacy baseline.
+--
+-- Fictional demo data will be added after the accounts and couples model exists.
+-- Do not insert auth users, personal photos, locations, push tokens, or data that
+-- depends on nonexistent user IDs in this baseline.

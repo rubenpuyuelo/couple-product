@@ -11,6 +11,8 @@ import '../../../../core/constants/app_icon_assets.dart';
 import '../../../../core/services/push_notification_service.dart';
 import '../../../../supabase/supabase_access.dart';
 import '../../../../supabase/supabase_tables.dart';
+import '../../domain/entities/wishlist_category.dart';
+import '../../domain/entities/wishlist_item.dart';
 import '../../../shared/presentation/widgets/app_asset_icon.dart';
 import '../../../shared/presentation/widgets/shared_loading_state.dart';
 import '../../../shared/presentation/widgets/plan_location_picker.dart';
@@ -32,64 +34,53 @@ class _WishlistPalette {
   static const blue = Color(0xFF4E6F89);
 }
 
-enum _WishlistCategory {
-  food(
-    'comidas',
-    'Comidas',
-    Icons.restaurant_menu_rounded,
-    AppIconAssets.comidas,
-  ),
-  movies(
-    'peliculas_series',
-    'Peliculas/series',
-    Icons.movie_creation_rounded,
-    AppIconAssets.pelis,
-  ),
-  plans(
-    'planes',
-    'Planes',
-    Icons.map_rounded,
-    AppIconAssets.planes,
-  );
-
-  const _WishlistCategory(this.key, this.title, this.icon, this.assetIcon);
-
-  final String key;
-  final String title;
-  final IconData icon;
-  final String assetIcon;
-
+extension _WishlistCategoryPresentation on WishlistCategory {
   Color get accent {
     return switch (this) {
-      _WishlistCategory.food => _WishlistPalette.rose,
-      _WishlistCategory.movies => _WishlistPalette.blue,
-      _WishlistCategory.plans => _WishlistPalette.mint,
+      WishlistCategory.food => _WishlistPalette.rose,
+      WishlistCategory.movies => _WishlistPalette.blue,
+      WishlistCategory.plans => _WishlistPalette.mint,
     };
   }
 
   String get addLabel {
     return switch (this) {
-      _WishlistCategory.food => 'Nueva comida',
-      _WishlistCategory.movies => 'Nueva peli/serie',
-      _WishlistCategory.plans => 'Nuevo plan',
+      WishlistCategory.food => 'Nueva comida',
+      WishlistCategory.movies => 'Nueva peli/serie',
+      WishlistCategory.plans => 'Nuevo plan',
+    };
+  }
+
+  String get assetIcon {
+    return switch (this) {
+      WishlistCategory.food => AppIconAssets.comidas,
+      WishlistCategory.movies => AppIconAssets.pelis,
+      WishlistCategory.plans => AppIconAssets.planes,
     };
   }
 
   String get emptyLabel {
     return switch (this) {
-      _WishlistCategory.food => 'Aun no hay comidas guardadas.',
-      _WishlistCategory.movies => 'Aun no hay pelis o series guardadas.',
-      _WishlistCategory.plans => 'Aun no hay planes guardados.',
+      WishlistCategory.food => 'Aun no hay comidas guardadas.',
+      WishlistCategory.movies => 'Aun no hay pelis o series guardadas.',
+      WishlistCategory.plans => 'Aun no hay planes guardados.',
     };
   }
 
-  static _WishlistCategory fromKey(String? key) {
-    for (final category in values) {
-      if (category.key == key) {
-        return category;
-      }
-    }
-    return _WishlistCategory.plans;
+  IconData get icon {
+    return switch (this) {
+      WishlistCategory.food => Icons.restaurant_menu_rounded,
+      WishlistCategory.movies => Icons.movie_creation_rounded,
+      WishlistCategory.plans => Icons.map_rounded,
+    };
+  }
+
+  String get title {
+    return switch (this) {
+      WishlistCategory.food => 'Comidas',
+      WishlistCategory.movies => 'Peliculas/series',
+      WishlistCategory.plans => 'Planes',
+    };
   }
 }
 
@@ -132,7 +123,7 @@ class _WishlistPageState extends State<WishlistPage> {
 
   Future<void> _openAddSheet(
     _WishlistSession session,
-    _WishlistCategory category,
+    WishlistCategory category,
   ) async {
     final draft = await showModalBottomSheet<_WishlistDraft>(
       context: context,
@@ -163,7 +154,7 @@ class _WishlistPageState extends State<WishlistPage> {
       await session.client.from(SupabaseTables.wishlistItems).insert(
         <String, dynamic>{
           'user_id': session.user.id,
-          'category': draft.category.key,
+          'category': draft.category.persistedValue,
           'title': title,
           'notes': _trimmedOrNull(draft.notes),
         },
@@ -179,7 +170,7 @@ class _WishlistPageState extends State<WishlistPage> {
 
   Future<void> _deleteWishlistItem(
     _WishlistSession session,
-    _WishlistItem item,
+    WishlistItem item,
   ) async {
     try {
       await session.client
@@ -193,7 +184,7 @@ class _WishlistPageState extends State<WishlistPage> {
 
   Future<void> _openScheduleSheet(
     _WishlistSession session,
-    _WishlistItem item,
+    WishlistItem item,
     List<PlanSavedLocation> savedLocations,
   ) async {
     final draft = await showModalBottomSheet<_WishlistScheduleDraft>(
@@ -216,7 +207,7 @@ class _WishlistPageState extends State<WishlistPage> {
 
   Future<void> _scheduleWishlistItem(
     _WishlistSession session,
-    _WishlistItem item,
+    WishlistItem item,
     _WishlistScheduleDraft draft,
   ) async {
     setState(() => _saving = true);
@@ -407,7 +398,7 @@ class _WishlistPageState extends State<WishlistPage> {
             }
 
             final items = wishlistSnapshot.data!
-                .map((row) => _WishlistItem.fromMap(row, _parseDate))
+                .map((row) => _wishlistItemFromRow(row, _parseDate))
                 .toList()
               ..sort((a, b) => b.createdAt.compareTo(a.createdAt));
 
@@ -431,7 +422,7 @@ class _WishlistPageState extends State<WishlistPage> {
                 final savedLocations =
                     _savedLocationsFromCalendarRows(calendarRows);
 
-                bool isPlanned(_WishlistItem item) {
+                bool isPlanned(WishlistItem item) {
                   final plannedEventId = item.plannedEventId;
                   return (plannedEventId != null &&
                           calendarEventIds.contains(plannedEventId)) ||
@@ -457,7 +448,7 @@ class _WishlistPageState extends State<WishlistPage> {
                                 const SizedBox(height: 22),
                                 _WishlistPlanJar(items: items),
                                 const SizedBox(height: 18),
-                                for (final category in _WishlistCategory.values)
+                                for (final category in WishlistCategory.values)
                                   Padding(
                                     padding: const EdgeInsets.only(bottom: 18),
                                     child: _WishlistSection(
@@ -530,7 +521,7 @@ class _WishlistPlanJar extends StatefulWidget {
     required this.items,
   });
 
-  final List<_WishlistItem> items;
+  final List<WishlistItem> items;
 
   @override
   State<_WishlistPlanJar> createState() => _WishlistPlanJarState();
@@ -538,9 +529,9 @@ class _WishlistPlanJar extends StatefulWidget {
 
 class _WishlistPlanJarState extends State<_WishlistPlanJar> {
   final math.Random _random = math.Random();
-  _WishlistCategory _category = _WishlistCategory.food;
-  _WishlistItem? _selectedItem;
-  _WishlistItem? _rollingItem;
+  WishlistCategory _category = WishlistCategory.food;
+  WishlistItem? _selectedItem;
+  WishlistItem? _rollingItem;
   Timer? _rollTimer;
   bool _rolling = false;
 
@@ -550,7 +541,7 @@ class _WishlistPlanJarState extends State<_WishlistPlanJar> {
     super.dispose();
   }
 
-  void _selectCategory(_WishlistCategory category) {
+  void _selectCategory(WishlistCategory category) {
     if (_category == category) {
       return;
     }
@@ -608,25 +599,25 @@ class _WishlistPlanJarState extends State<_WishlistPlanJar> {
 
   String get _emptyLabel {
     return switch (_category) {
-      _WishlistCategory.food => 'No hay comidas en el bote.',
-      _WishlistCategory.movies => 'No hay series o pelis en el bote.',
-      _WishlistCategory.plans => 'No hay planes en el bote.',
+      WishlistCategory.food => 'No hay comidas en el bote.',
+      WishlistCategory.movies => 'No hay series o pelis en el bote.',
+      WishlistCategory.plans => 'No hay planes en el bote.',
     };
   }
 
   String get _drawLabel {
     return switch (_category) {
-      _WishlistCategory.food => 'Sacar comida',
-      _WishlistCategory.movies => 'Sacar serie',
-      _WishlistCategory.plans => 'Sacar plan',
+      WishlistCategory.food => 'Sacar comida',
+      WishlistCategory.movies => 'Sacar serie',
+      WishlistCategory.plans => 'Sacar plan',
     };
   }
 
   String get _titleLabel {
     return switch (_category) {
-      _WishlistCategory.food => 'Bote de comidas',
-      _WishlistCategory.movies => 'Bote de series/pelis',
-      _WishlistCategory.plans => 'Bote de planes',
+      WishlistCategory.food => 'Bote de comidas',
+      WishlistCategory.movies => 'Bote de series/pelis',
+      WishlistCategory.plans => 'Bote de planes',
     };
   }
 
@@ -710,7 +701,7 @@ class _WishlistPlanJarState extends State<_WishlistPlanJar> {
                   spacing: 8,
                   runSpacing: 8,
                   children: <Widget>[
-                    for (final category in _WishlistCategory.values)
+                    for (final category in WishlistCategory.values)
                       _JarCategoryChip(
                         category: category,
                         selected: category == _category,
@@ -856,7 +847,7 @@ class _JarCategoryChip extends StatelessWidget {
     required this.onTap,
   });
 
-  final _WishlistCategory category;
+  final WishlistCategory category;
   final bool selected;
   final VoidCallback onTap;
 
@@ -892,7 +883,7 @@ class _JarCategoryChip extends StatelessWidget {
               ),
               const SizedBox(width: 6),
               Text(
-                category == _WishlistCategory.movies ? 'Serie' : category.title,
+                category == WishlistCategory.movies ? 'Serie' : category.title,
                 style: Theme.of(context).textTheme.labelMedium?.copyWith(
                       color: foreground,
                       fontWeight: FontWeight.w900,
@@ -918,13 +909,13 @@ class _WishlistSection extends StatelessWidget {
     required this.onDelete,
   });
 
-  final _WishlistCategory category;
-  final List<_WishlistItem> items;
+  final WishlistCategory category;
+  final List<WishlistItem> items;
   final bool isSaving;
-  final bool Function(_WishlistItem item) isPlanned;
+  final bool Function(WishlistItem item) isPlanned;
   final VoidCallback onAdd;
-  final ValueChanged<_WishlistItem> onSchedule;
-  final ValueChanged<_WishlistItem> onDelete;
+  final ValueChanged<WishlistItem> onSchedule;
+  final ValueChanged<WishlistItem> onDelete;
 
   @override
   Widget build(BuildContext context) {
@@ -1012,7 +1003,7 @@ class _WishlistCard extends StatelessWidget {
     required this.onDelete,
   });
 
-  final _WishlistItem item;
+  final WishlistItem item;
   final bool isSaving;
   final bool isPlanned;
   final VoidCallback onSchedule;
@@ -1166,7 +1157,7 @@ class _LeatherWideButton extends StatelessWidget {
 class _WishlistItemSheet extends StatefulWidget {
   const _WishlistItemSheet({required this.category});
 
-  final _WishlistCategory category;
+  final WishlistCategory category;
 
   @override
   State<_WishlistItemSheet> createState() => _WishlistItemSheetState();
@@ -1254,7 +1245,7 @@ class _ScheduleWishlistSheet extends StatefulWidget {
     required this.savedLocations,
   });
 
-  final _WishlistItem item;
+  final WishlistItem item;
   final List<PlanSavedLocation> savedLocations;
 
   @override
@@ -2041,7 +2032,7 @@ List<PlanSavedLocation> _savedLocationsFromCalendarRows(
 }
 
 String _calendarDescriptionFor(
-  _WishlistItem item,
+  WishlistItem item,
   _WishlistScheduleDraft draft,
 ) {
   final lines = <String>['Wishlist: ${item.category.title}'];
@@ -2072,45 +2063,23 @@ String _legacyEventNotes({
   return lines.join('\n');
 }
 
-class _WishlistItem {
-  const _WishlistItem({
-    required this.id,
-    required this.userId,
-    required this.category,
-    required this.title,
-    required this.notes,
-    required this.plannedEventId,
-    required this.plannedFor,
-    required this.createdAt,
-  });
-
-  final String id;
-  final String userId;
-  final _WishlistCategory category;
-  final String title;
-  final String? notes;
-  final String? plannedEventId;
-  final DateTime? plannedFor;
-  final DateTime createdAt;
-
-  factory _WishlistItem.fromMap(
-    Map<String, dynamic> row,
-    DateTime? Function(Object?) parseDate,
-  ) {
-    final createdAtRaw = row['created_at'] as String?;
-    final createdAt = DateTime.tryParse(createdAtRaw ?? '') ??
-        DateTime.fromMillisecondsSinceEpoch(0);
-    return _WishlistItem(
-      id: row['id'] as String? ?? '',
-      userId: row['user_id'] as String? ?? '',
-      category: _WishlistCategory.fromKey(row['category'] as String?),
-      title: row['title'] as String? ?? 'Wishlist',
-      notes: _trimmedOrNull(row['notes'] as String?),
-      plannedEventId: _trimmedOrNull(row['planned_event_id'] as String?),
-      plannedFor: parseDate(row['planned_for']),
-      createdAt: createdAt,
-    );
-  }
+WishlistItem _wishlistItemFromRow(
+  Map<String, dynamic> row,
+  DateTime? Function(Object?) parseDate,
+) {
+  final createdAtRaw = row['created_at'] as String?;
+  final createdAt = DateTime.tryParse(createdAtRaw ?? '') ??
+      DateTime.fromMillisecondsSinceEpoch(0);
+  return WishlistItem(
+    id: row['id'] as String? ?? '',
+    userId: row['user_id'] as String? ?? '',
+    category: WishlistCategory.fromPersistedValue(row['category'] as String?),
+    title: row['title'] as String? ?? 'Wishlist',
+    notes: _trimmedOrNull(row['notes'] as String?),
+    plannedEventId: _trimmedOrNull(row['planned_event_id'] as String?),
+    plannedFor: parseDate(row['planned_for']),
+    createdAt: createdAt,
+  );
 }
 
 class _WishlistDraft {
@@ -2120,7 +2089,7 @@ class _WishlistDraft {
     required this.notes,
   });
 
-  final _WishlistCategory category;
+  final WishlistCategory category;
   final String title;
   final String notes;
 }

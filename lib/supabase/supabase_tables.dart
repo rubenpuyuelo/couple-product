@@ -12,6 +12,10 @@ class SupabaseTables {
   static const calendarDayMemories = 'calendar_day_memories';
   static const pushDeviceTokens = 'push_device_tokens';
   static const wishlistItems = 'wishlist_items';
+  static const profiles = 'profiles';
+  static const couples = 'couples';
+  static const coupleMembers = 'couple_members';
+  static const coupleInvites = 'couple_invites';
 
   static const calendarDayPhotosBucket = 'calendar-day-photos';
   static const calendarEventPhotosBucket = 'calendar-event-photos';

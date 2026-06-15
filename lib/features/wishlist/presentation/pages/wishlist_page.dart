@@ -2,16 +2,17 @@ import 'dart:async';
 import 'dart:math' as math;
 
 import 'package:flutter/material.dart';
+import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:google_fonts/google_fonts.dart';
 import 'package:intl/intl.dart';
 
 import '../../../../core/constants/app_constants.dart';
 import '../../../../core/constants/app_icon_assets.dart';
 import '../../../../core/services/push_notification_service.dart';
-import '../../data/wishlist_repository_factory.dart';
 import '../../domain/entities/wishlist_category.dart';
 import '../../domain/entities/wishlist_item.dart';
 import '../../domain/repositories/wishlist_repository.dart';
+import '../controllers/wishlist_controller.dart';
 import '../../../shared/presentation/widgets/app_asset_icon.dart';
 import '../../../shared/presentation/widgets/shared_loading_state.dart';
 import '../../../shared/presentation/widgets/plan_location_picker.dart';
@@ -83,27 +84,15 @@ extension _WishlistCategoryPresentation on WishlistCategory {
   }
 }
 
-class WishlistPage extends StatefulWidget {
+class WishlistPage extends ConsumerStatefulWidget {
   const WishlistPage({super.key});
 
   @override
-  State<WishlistPage> createState() => _WishlistPageState();
+  ConsumerState<WishlistPage> createState() => _WishlistPageState();
 }
 
-class _WishlistPageState extends State<WishlistPage> {
-  late final Future<WishlistRepository?> _repositoryFuture;
-  bool _saving = false;
-
-  @override
-  void initState() {
-    super.initState();
-    _repositoryFuture = createWishlistRepository();
-  }
-
-  Future<void> _openAddSheet(
-    WishlistRepository repository,
-    WishlistCategory category,
-  ) async {
+class _WishlistPageState extends ConsumerState<WishlistPage> {
+  Future<void> _openAddSheet(WishlistCategory category) async {
     final draft = await showModalBottomSheet<_WishlistDraft>(
       context: context,
       isScrollControlled: true,
@@ -116,47 +105,35 @@ class _WishlistPageState extends State<WishlistPage> {
       return;
     }
 
-    await _createWishlistItem(repository, draft);
+    await _createWishlistItem(draft);
   }
 
-  Future<void> _createWishlistItem(
-    WishlistRepository repository,
-    _WishlistDraft draft,
-  ) async {
+  Future<void> _createWishlistItem(_WishlistDraft draft) async {
     final title = draft.title.trim();
     if (title.isEmpty) {
       return;
     }
 
-    setState(() => _saving = true);
     try {
-      await repository.createItem(
-        category: draft.category,
-        title: title,
-        notes: draft.notes,
-      );
+      await ref.read(wishlistControllerProvider.notifier).createItem(
+            category: draft.category,
+            title: title,
+            notes: draft.notes,
+          );
     } catch (error) {
       _showError('No se pudo guardar: $error');
-    } finally {
-      if (mounted) {
-        setState(() => _saving = false);
-      }
     }
   }
 
-  Future<void> _deleteWishlistItem(
-    WishlistRepository repository,
-    WishlistItem item,
-  ) async {
+  Future<void> _deleteWishlistItem(WishlistItem item) async {
     try {
-      await repository.deleteItem(item);
+      await ref.read(wishlistControllerProvider.notifier).deleteItem(item);
     } catch (error) {
       _showError('No se pudo borrar: $error');
     }
   }
 
   Future<void> _openScheduleSheet(
-    WishlistRepository repository,
     WishlistItem item,
     List<PlanSavedLocation> savedLocations,
   ) async {
@@ -175,31 +152,29 @@ class _WishlistPageState extends State<WishlistPage> {
       return;
     }
 
-    await _scheduleWishlistItem(repository, item, draft);
+    await _scheduleWishlistItem(item, draft);
   }
 
   Future<void> _scheduleWishlistItem(
-    WishlistRepository repository,
     WishlistItem item,
     _WishlistScheduleDraft draft,
   ) async {
-    setState(() => _saving = true);
     final description = _calendarDescriptionFor(item, draft);
 
     try {
-      await repository.scheduleItem(
-        item: item,
-        schedule: WishlistSchedule(
-          date: draft.date,
-          hour: draft.eventTime.hour,
-          minute: draft.eventTime.minute,
-          location: draft.location,
-          notes: draft.notes,
-          description: description,
-          latitude: draft.mapSelection?.latitude,
-          longitude: draft.mapSelection?.longitude,
-        ),
-      );
+      await ref.read(wishlistControllerProvider.notifier).scheduleItem(
+            item: item,
+            schedule: WishlistSchedule(
+              date: draft.date,
+              hour: draft.eventTime.hour,
+              minute: draft.eventTime.minute,
+              location: draft.location,
+              notes: draft.notes,
+              description: description,
+              latitude: draft.mapSelection?.latitude,
+              longitude: draft.mapSelection?.longitude,
+            ),
+          );
 
       await PushNotificationService.instance.notifyPartner(
         kind: PartnerNotificationKind.planCreated,
@@ -209,10 +184,6 @@ class _WishlistPageState extends State<WishlistPage> {
       );
     } catch (error) {
       _showError('No se pudo anadir al calendario: $error');
-    } finally {
-      if (mounted) {
-        setState(() => _saving = false);
-      }
     }
   }
 
@@ -227,125 +198,98 @@ class _WishlistPageState extends State<WishlistPage> {
 
   @override
   Widget build(BuildContext context) {
-    return FutureBuilder<WishlistRepository?>(
-      future: _repositoryFuture,
-      builder: (context, snapshot) {
-        if (snapshot.connectionState != ConnectionState.done) {
-          return const SharedLoadingState(
-            title: 'Cargando wishlist',
-            message: 'Preparando vuestras ideas...',
-            icon: Icons.favorite_border_rounded,
-            accentColor: _WishlistPalette.caramel,
-          );
-        }
+    final wishlistState = ref.watch(wishlistControllerProvider);
+    if (wishlistState.isInitialLoading) {
+      return const SharedLoadingState(
+        title: 'Cargando wishlist',
+        message: 'Preparando vuestras ideas...',
+        icon: Icons.favorite_border_rounded,
+        accentColor: _WishlistPalette.caramel,
+      );
+    }
 
-        if (snapshot.hasError) {
-          return _CenteredState(
-            icon: Icons.error_outline_rounded,
-            title: 'Wishlist no disponible',
-            message: '${snapshot.error}',
-          );
-        }
+    final loadError = wishlistState.loadError;
+    if (loadError != null) {
+      return _CenteredState(
+        icon: Icons.error_outline_rounded,
+        title: 'Wishlist no disponible',
+        message: '$loadError',
+      );
+    }
 
-        final repository = snapshot.data;
-        if (repository == null) {
-          return const _CenteredState(
-            icon: Icons.cloud_off_outlined,
-            title: 'Supabase no configurado',
-            message:
-                'Arranca la app con SUPABASE_URL y SUPABASE_PUBLISHABLE_KEY.',
-          );
-        }
+    if (!wishlistState.isRepositoryAvailable) {
+      return const _CenteredState(
+        icon: Icons.cloud_off_outlined,
+        title: 'Supabase no configurado',
+        message: 'Arranca la app con SUPABASE_URL y SUPABASE_PUBLISHABLE_KEY.',
+      );
+    }
 
-        return StreamBuilder<List<WishlistItem>>(
-          stream: repository.observeItems(),
-          builder: (context, wishlistSnapshot) {
-            if (wishlistSnapshot.hasError) {
-              return const _CenteredState(
-                icon: Icons.table_rows_outlined,
-                title: 'Falta preparar la wishlist',
-                message:
-                    'Ejecuta supabase/schema.sql en el SQL Editor de Supabase.',
-              );
-            }
+    if (wishlistState.streamError != null) {
+      return const _CenteredState(
+        icon: Icons.table_rows_outlined,
+        title: 'Falta preparar la wishlist',
+        message: 'Ejecuta supabase/schema.sql en el SQL Editor de Supabase.',
+      );
+    }
 
-            if (!wishlistSnapshot.hasData) {
-              return const SharedLoadingState(
-                title: 'Cargando wishlist',
-                message: 'Ordenando comidas, pelis y planes...',
-                icon: Icons.playlist_add_rounded,
-                accentColor: _WishlistPalette.caramel,
-              );
-            }
+    if (wishlistState.isItemsLoading) {
+      return const SharedLoadingState(
+        title: 'Cargando wishlist',
+        message: 'Ordenando comidas, pelis y planes...',
+        icon: Icons.playlist_add_rounded,
+        accentColor: _WishlistPalette.caramel,
+      );
+    }
 
-            final items = wishlistSnapshot.data!;
+    final planningState = wishlistState.planningState;
+    final savedLocations = _planSavedLocationsFromWishlist(planningState);
+    final items = wishlistState.items;
 
-            return StreamBuilder<WishlistPlanningState>(
-              stream: repository.observePlanningState(),
-              builder: (context, calendarSnapshot) {
-                final planningState =
-                    calendarSnapshot.data ?? WishlistPlanningState.empty;
-                final savedLocations =
-                    _planSavedLocationsFromWishlist(planningState);
-
-                return Stack(
+    return Stack(
+      children: <Widget>[
+        const _WishlistBackground(),
+        SafeArea(
+          child: SingleChildScrollView(
+            physics: const BouncingScrollPhysics(
+              parent: AlwaysScrollableScrollPhysics(),
+            ),
+            padding: const EdgeInsets.fromLTRB(20, 18, 20, 32),
+            child: Center(
+              child: ConstrainedBox(
+                constraints: const BoxConstraints(maxWidth: 760),
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.stretch,
                   children: <Widget>[
-                    const _WishlistBackground(),
-                    SafeArea(
-                      child: SingleChildScrollView(
-                        physics: const BouncingScrollPhysics(
-                          parent: AlwaysScrollableScrollPhysics(),
-                        ),
-                        padding: const EdgeInsets.fromLTRB(20, 18, 20, 32),
-                        child: Center(
-                          child: ConstrainedBox(
-                            constraints: const BoxConstraints(maxWidth: 760),
-                            child: Column(
-                              crossAxisAlignment: CrossAxisAlignment.stretch,
-                              children: <Widget>[
-                                const _WishlistHeader(),
-                                const SizedBox(height: 22),
-                                _WishlistPlanJar(items: items),
-                                const SizedBox(height: 18),
-                                for (final category in WishlistCategory.values)
-                                  Padding(
-                                    padding: const EdgeInsets.only(bottom: 18),
-                                    child: _WishlistSection(
-                                      category: category,
-                                      isSaving: _saving,
-                                      isPlanned: planningState.isPlanned,
-                                      items: items
-                                          .where((item) =>
-                                              item.category == category)
-                                          .toList(),
-                                      onAdd: () => _openAddSheet(
-                                        repository,
-                                        category,
-                                      ),
-                                      onSchedule: (item) => _openScheduleSheet(
-                                        repository,
-                                        item,
-                                        savedLocations,
-                                      ),
-                                      onDelete: (item) => _deleteWishlistItem(
-                                        repository,
-                                        item,
-                                      ),
-                                    ),
-                                  ),
-                              ],
-                            ),
+                    const _WishlistHeader(),
+                    const SizedBox(height: 22),
+                    _WishlistPlanJar(items: items),
+                    const SizedBox(height: 18),
+                    for (final category in WishlistCategory.values)
+                      Padding(
+                        padding: const EdgeInsets.only(bottom: 18),
+                        child: _WishlistSection(
+                          category: category,
+                          isSaving: wishlistState.isSaving,
+                          isPlanned: planningState.isPlanned,
+                          items: items
+                              .where((item) => item.category == category)
+                              .toList(),
+                          onAdd: () => _openAddSheet(category),
+                          onSchedule: (item) => _openScheduleSheet(
+                            item,
+                            savedLocations,
                           ),
+                          onDelete: _deleteWishlistItem,
                         ),
                       ),
-                    ),
                   ],
-                );
-              },
-            );
-          },
-        );
-      },
+                ),
+              ),
+            ),
+          ),
+        ),
+      ],
     );
   }
 }

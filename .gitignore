@@ -54,6 +54,11 @@ app.*.map.json
 # Local product/backend config
 .env
 /supabase/.temp/
+/supabase/.branches/
+
+# Local E2E generated data and unsanitized evidence
+/docs/testing/local-auth-pairing-e2e-evidence/
+/docs/testing/**/*.log
 !android/gradlew
 !android/gradlew.bat
 !android/gradle/wrapper/gradle-wrapper.jar

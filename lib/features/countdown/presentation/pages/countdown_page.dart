@@ -13,6 +13,7 @@ import '../../../../supabase/supabase_access.dart';
 import '../../../../supabase/supabase_tables.dart';
 import '../../../shared/presentation/widgets/app_asset_icon.dart';
 import '../../../shared/presentation/widgets/shared_loading_state.dart';
+import '../countdown_time.dart';
 
 class _CountdownStyle {
   const _CountdownStyle._();
@@ -159,16 +160,6 @@ class _CountdownPageState extends State<CountdownPage> {
     return _CountdownSession(client: client, user: user);
   }
 
-  DateTime? _parseTargetAt(Object? value) {
-    if (value is DateTime) {
-      return value.toLocal();
-    }
-    if (value is String) {
-      return DateTime.tryParse(value)?.toLocal();
-    }
-    return null;
-  }
-
   List<_CountdownItem> _itemsFromRows(List<Map<String, dynamic>> rows) {
     final rowsById = <String, Map<String, dynamic>>{};
     for (final row in rows) {
@@ -187,8 +178,8 @@ class _CountdownPageState extends State<CountdownPage> {
             : (row?['title'] as String?)?.trim().isNotEmpty == true
                 ? (row!['title'] as String).trim()
                 : definition.title,
-        targetAt: _parseTargetAt(row?['target_at']),
-        updatedAt: _parseTargetAt(row?['updated_at']),
+        targetAt: countdownDateTimeFromSupabase(row?['target_at']),
+        updatedAt: countdownDateTimeFromSupabase(row?['updated_at']),
       );
     }).toList()
       ..sort(
@@ -273,7 +264,7 @@ class _CountdownPageState extends State<CountdownPage> {
           'updated_by': session.user.id,
           'updated_at': DateTime.now().toUtc().toIso8601String(),
         },
-        onConflict: 'id',
+        onConflict: 'couple_id,id',
       );
 
       await _syncCountdownEventOnCalendar(
@@ -310,23 +301,58 @@ class _CountdownPageState extends State<CountdownPage> {
     final safeTitle = definition.title.length > 140
         ? definition.title.substring(0, 140)
         : definition.title;
+    final sourceKey = SupabaseTables.countdownSourceKeyFor(definition.id);
+    final payload = <String, dynamic>{
+      'user_id': session.user.id,
+      'title': safeTitle,
+      'notes': 'Sincronizado automaticamente desde el contador.',
+      'event_date': DateFormat('yyyy-MM-dd').format(targetAt),
+      'end_date': DateFormat('yyyy-MM-dd').format(targetAt),
+      'source_key': sourceKey,
+      'updated_at': DateTime.now().toUtc().toIso8601String(),
+    };
 
     try {
-      await session.client.from(SupabaseTables.calendarEvents).upsert(
-        <String, dynamic>{
-          'user_id': session.user.id,
-          'title': safeTitle,
-          'notes': 'Sincronizado automaticamente desde el contador.',
-          'event_date': DateFormat('yyyy-MM-dd').format(targetAt),
-          'end_date': DateFormat('yyyy-MM-dd').format(targetAt),
-          'source_key': SupabaseTables.countdownSourceKeyFor(definition.id),
-          'updated_at': DateTime.now().toUtc().toIso8601String(),
-        },
-        onConflict: 'source_key',
+      final updatedRows = await _updateCountdownCalendarEvent(
+        session,
+        sourceKey: sourceKey,
+        payload: payload,
       );
+      if (updatedRows.isNotEmpty) {
+        return;
+      }
+
+      try {
+        await session.client
+            .from(SupabaseTables.calendarEvents)
+            .insert(payload);
+      } on PostgrestException catch (error) {
+        if (error.code != '23505') {
+          rethrow;
+        }
+
+        await _updateCountdownCalendarEvent(
+          session,
+          sourceKey: sourceKey,
+          payload: payload,
+        );
+      }
     } catch (_) {
       // Si la tabla no tiene aun source_key en Supabase, no bloqueamos el guardado del contador.
     }
+  }
+
+  Future<List<Map<String, dynamic>>> _updateCountdownCalendarEvent(
+    _CountdownSession session, {
+    required String sourceKey,
+    required Map<String, dynamic> payload,
+  }) {
+    return session.client
+        .from(SupabaseTables.calendarEvents)
+        .update(payload)
+        .eq('source_key', sourceKey)
+        .select('id')
+        .limit(1);
   }
 
   @override
@@ -364,7 +390,7 @@ class _CountdownPageState extends State<CountdownPage> {
         return StreamBuilder<List<Map<String, dynamic>>>(
           stream: session.client
               .from(SupabaseTables.sharedCountdowns)
-              .stream(primaryKey: <String>['id'])
+              .stream(primaryKey: <String>['couple_id', 'id'])
               .order('display_order')
               .order('target_at'),
           builder: (context, countdownSnapshot) {
@@ -520,9 +546,8 @@ class _MainCountdownPanel extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final target = item.targetAt;
-    final remaining = target == null ? Duration.zero : target.difference(now);
+    final remaining = countdownRemaining(target, now);
     final isFinished = target != null && !target.isAfter(now);
-    final effectiveRemaining = remaining.isNegative ? Duration.zero : remaining;
 
     return DecoratedBox(
       decoration: BoxDecoration(
@@ -612,7 +637,7 @@ class _MainCountdownPanel extends StatelessWidget {
                         ),
                   )
                 else
-                  _CountdownTiles(remaining: effectiveRemaining),
+                  _CountdownTiles(remaining: remaining),
                 if (isFinished) ...<Widget>[
                   const SizedBox(height: 14),
                   Text(

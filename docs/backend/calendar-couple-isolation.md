@@ -136,33 +136,24 @@ Calendar uses Storage buckets:
 - `calendar-day-photos`
 - `calendar-event-photos`
 
-The legacy baseline creates both as public buckets and Flutter currently renders
-images with `getPublicUrl`. Knowing an object URL is enough to download the
-object without an authenticated session. Database rows containing photo paths
-are now isolated by RLS, but public buckets mean Calendar is not fully isolated
-by couple at the file-delivery layer.
+Storage isolation is handled by the follow-up migration
+`isolate_calendar_storage_by_couple` and documented in
+`docs/backend/calendar-storage-isolation.md`.
 
-Current object paths include user ids, dates, event ids, and timestamps, for
-example:
+The buckets are private, Flutter no longer uses `getPublicUrl` for Calendar
+photos, and object paths are couple-aware:
 
-- day photos: `<user_id>/<yyyy-MM-dd>/<milliseconds>.<ext>`
-- event photos: `<user_id>/<event_id>/<microseconds>.jpg`
+- day photos: `<couple_id>/days/<memory_id>/<unique_file_name>`
+- event photos: `<couple_id>/events/<event_id>/<unique_file_name>`
 
-The legacy Storage policies also allow any authenticated user to update or
-delete objects in these Calendar buckets based only on `bucket_id`; they do not
-verify couple membership or object ownership. Deleting SQL rows does not
-guarantee object deletion, and failed cleanup can leave orphaned public objects.
-URLs may remain usable after logout, historical membership, or couple
-disconnection.
+`storage.objects` policies validate the bucket, path shape, current couple,
+active membership, non-disconnected couple status, and the parent relational
+resource. Calendar object update/rename is denied; active members can read,
+insert, and delete shared Calendar photos.
 
-This migration does not restructure Storage paths or convert the UI to signed
-URLs. It should be described as relational/database isolation, not complete
-Calendar privacy.
-
-Storage hardening is a beta blocker if Calendar photos remain enabled. It
-should be a separate unit of work that makes buckets private, uses couple-aware
-paths or metadata, updates Storage policies, handles orphan cleanup, and updates
-Flutter image loading to use signed/authenticated URLs.
+The migration aborts if legacy objects or legacy SQL photo references already
+exist. It does not infer ownership, delete, rename, or reassign private
+application files.
 
 ## Flutter Compatibility
 

@@ -10,6 +10,7 @@ import 'package:supabase_flutter/supabase_flutter.dart';
 
 import '../../../../core/constants/app_icon_assets.dart';
 import '../../../../supabase/supabase_tables.dart';
+import '../widgets/calendar_private_image.dart';
 import '../../../shared/presentation/widgets/app_asset_icon.dart';
 
 enum CalendarRecapScope { month, year, allTime }
@@ -409,7 +410,6 @@ class _PhotoSlide extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final photo = summary.featuredPhoto;
-    final photoUrl = photo?.publicPhotoUrl(summary.client);
 
     return _RecapSlideFrame(
       accent: _RecapPalette.gold,
@@ -432,7 +432,13 @@ class _PhotoSlide extends StatelessWidget {
             style: _RecapTypography.body(context),
           ),
           const SizedBox(height: 22),
-          Expanded(child: _FeaturedPhotoPanel(photoUrl: photoUrl)),
+          Expanded(
+            child: _FeaturedPhotoPanel(
+              client: summary.client,
+              photoBucketId: photo?.photoBucketId,
+              photoPath: photo?.photoPath,
+            ),
+          ),
           const SizedBox(height: 18),
           const _SlideHint(),
         ],
@@ -1858,9 +1864,15 @@ class _PhotoFallbackBackground extends StatelessWidget {
 }
 
 class _FeaturedPhotoPanel extends StatelessWidget {
-  const _FeaturedPhotoPanel({required this.photoUrl});
+  const _FeaturedPhotoPanel({
+    required this.client,
+    required this.photoBucketId,
+    required this.photoPath,
+  });
 
-  final String? photoUrl;
+  final SupabaseClient client;
+  final String? photoBucketId;
+  final String? photoPath;
 
   @override
   Widget build(BuildContext context) {
@@ -1879,13 +1891,16 @@ class _FeaturedPhotoPanel extends StatelessWidget {
       ),
       child: ClipRRect(
         borderRadius: BorderRadius.circular(13),
-        child: photoUrl == null
+        child: photoPath == null || photoPath!.isEmpty
             ? const _PhotoFallbackBackground()
             : Stack(
                 fit: StackFit.expand,
                 children: <Widget>[
-                  Image.network(
-                    photoUrl!,
+                  CalendarPrivateImage(
+                    client: client,
+                    bucketId:
+                        photoBucketId ?? SupabaseTables.calendarDayPhotosBucket,
+                    objectPath: photoPath!,
                     fit: BoxFit.cover,
                     errorBuilder: (_, __, ___) =>
                         const _PhotoFallbackBackground(),
@@ -2299,6 +2314,7 @@ class _RecapPeriod {
 class _RecapMemory {
   const _RecapMemory({
     required this.date,
+    required this.photoBucketId,
     required this.photoPath,
     required this.note,
     required this.songTitle,
@@ -2306,6 +2322,7 @@ class _RecapMemory {
   });
 
   final DateTime date;
+  final String? photoBucketId;
   final String? photoPath;
   final String? note;
   final String? songTitle;
@@ -2317,16 +2334,6 @@ class _RecapMemory {
 
   String get targetId => DateFormat('yyyy-MM-dd').format(date);
 
-  String? publicPhotoUrl(SupabaseClient client) {
-    final path = photoPath;
-    if (path == null || path.isEmpty) {
-      return null;
-    }
-    return client.storage
-        .from(SupabaseTables.calendarDayPhotosBucket)
-        .getPublicUrl(path);
-  }
-
   static _RecapMemory? fromMap(Map<String, dynamic> row) {
     final date = _parseDate(row['memory_date']);
     if (date == null) {
@@ -2334,6 +2341,7 @@ class _RecapMemory {
     }
     return _RecapMemory(
       date: DateTime(date.year, date.month, date.day),
+      photoBucketId: _trimmedOrNull(row['photo_bucket_id'] as String?),
       photoPath: _trimmedOrNull(row['photo_path'] as String?),
       note: _trimmedOrNull(row['memory_note'] as String?),
       songTitle: _trimmedOrNull(row['song_title'] as String?),

@@ -11,6 +11,7 @@ import '../../../../core/constants/app_constants.dart';
 import '../../../../core/constants/app_icon_assets.dart';
 import '../../../../supabase/supabase_access.dart';
 import '../../../../supabase/supabase_tables.dart';
+import '../../../countdown/presentation/countdown_time.dart';
 import '../../../shared/presentation/widgets/app_asset_icon.dart';
 import '../../../shared/presentation/widgets/shared_loading_state.dart';
 
@@ -1081,16 +1082,6 @@ class _HomeCountdownStripState extends State<_HomeCountdownStrip> {
   Future<Map<String, dynamic>?>? _initialCountdownFuture;
   Map<String, dynamic>? _lastCountdownRow;
 
-  DateTime? _parseTargetAt(Object? value) {
-    if (value is DateTime) {
-      return value.toLocal();
-    }
-    if (value is String) {
-      return DateTime.tryParse(value)?.toLocal();
-    }
-    return null;
-  }
-
   Future<Map<String, dynamic>?> _loadInitialCountdown(
     _HomeSession session,
   ) async {
@@ -1099,20 +1090,6 @@ class _HomeCountdownStripState extends State<_HomeCountdownStrip> {
         .select()
         .eq('id', 'main')
         .maybeSingle();
-  }
-
-  Map<String, dynamic>? _rowWithTarget(List<Map<String, dynamic>>? rows) {
-    if (rows == null) {
-      return null;
-    }
-
-    for (final row in rows) {
-      if (_parseTargetAt(row['target_at']) != null) {
-        return row;
-      }
-    }
-
-    return null;
   }
 
   @override
@@ -1148,7 +1125,8 @@ class _HomeCountdownStripState extends State<_HomeCountdownStrip> {
           future: _initialCountdownFuture,
           builder: (context, initialSnapshot) {
             final initialRow = initialSnapshot.data;
-            if (_parseTargetAt(initialRow?['target_at']) != null) {
+            if (countdownDateTimeFromSupabase(initialRow?['target_at']) !=
+                null) {
               _lastCountdownRow = initialRow;
             }
 
@@ -1158,7 +1136,8 @@ class _HomeCountdownStripState extends State<_HomeCountdownStrip> {
                   : <Map<String, dynamic>>[initialRow],
               stream: session.client
                   .from(SupabaseTables.sharedCountdowns)
-                  .stream(primaryKey: <String>['id']).eq('id', 'main'),
+                  .stream(primaryKey: <String>['couple_id', 'id']).eq(
+                      'id', 'main'),
               builder: (context, countdownSnapshot) {
                 if (countdownSnapshot.connectionState ==
                         ConnectionState.waiting &&
@@ -1175,13 +1154,22 @@ class _HomeCountdownStripState extends State<_HomeCountdownStrip> {
                   );
                 }
 
-                final currentRow = _rowWithTarget(countdownSnapshot.data);
+                final currentRow = countdownRowWithTarget(
+                  countdownSnapshot.data,
+                );
                 if (currentRow != null) {
                   _lastCountdownRow = currentRow;
+                } else if (countdownSnapshot.hasData) {
+                  _lastCountdownRow = null;
                 }
 
-                final row = currentRow ?? _lastCountdownRow;
-                final targetAt = _parseTargetAt(row?['target_at']);
+                final row = visibleCountdownRow(
+                  streamRows:
+                      countdownSnapshot.hasData ? countdownSnapshot.data : null,
+                  cachedRow: _lastCountdownRow,
+                );
+                final targetAt =
+                    countdownDateTimeFromSupabase(row?['target_at']);
 
                 if (targetAt == null) {
                   return const _CountdownCard(
@@ -1250,7 +1238,7 @@ class _LiveCountdownCardState extends State<_LiveCountdownCard> {
     return _CountdownCard(
       headline: widget.headline,
       subtitle: widget.subtitle,
-      remaining: widget.targetAt.difference(_now),
+      remaining: countdownRemaining(widget.targetAt, _now),
       hasTarget: true,
     );
   }

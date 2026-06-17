@@ -781,9 +781,9 @@ select ok(
     from pg_constraint
     where conrelid = 'public.wishlist_items'::regclass
       and confrelid = 'public.calendar_events'::regclass
-      and conname = 'wishlist_items_planned_event_id_fkey'
+      and conname = 'wishlist_items_planned_event_couple_fkey'
   ),
-  'legacy planned_event_id calendar foreign key remains in place'
+  'planned_event_id calendar foreign key is couple-scoped'
 );
 
 select * from finish();

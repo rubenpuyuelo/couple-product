@@ -17,6 +17,8 @@ import '../../../../core/services/image_optimization_service.dart';
 import '../../../../core/services/push_notification_service.dart';
 import '../../../../supabase/supabase_access.dart';
 import '../../../../supabase/supabase_tables.dart';
+import '../../data/calendar_storage_paths.dart';
+import '../widgets/calendar_private_image.dart';
 import '../../../shared/presentation/widgets/app_asset_icon.dart';
 import '../../../shared/presentation/widgets/shared_loading_state.dart';
 import '../../../shared/presentation/widgets/plan_location_picker.dart';
@@ -78,6 +80,7 @@ class CalendarPage extends StatefulWidget {
 class _CalendarPageState extends State<CalendarPage> {
   static final DateTime _firstAvailableMonth = DateTime(2025, 12);
   static const _weekdayLabels = <String>['L', 'M', 'X', 'J', 'V', 'S', 'D'];
+  final CalendarStoragePaths _storagePaths = CalendarStoragePaths();
 
   late final Future<_CalendarSession?> _sessionFuture;
   final ImagePicker _imagePicker = ImagePicker();
@@ -127,7 +130,15 @@ class _CalendarPageState extends State<CalendarPage> {
     }
 
     final user = await SupabaseAccess.ensureUser(client);
-    return _CalendarSession(client: client, user: user);
+    final rawCoupleId = await client.rpc('current_couple_id');
+    if (rawCoupleId is! String || rawCoupleId.trim().isEmpty) {
+      throw StateError('Calendar requires an active couple.');
+    }
+    return _CalendarSession(
+      client: client,
+      user: user,
+      coupleId: rawCoupleId.trim(),
+    );
   }
 
   DateTime? _parseDate(Object? value) {
@@ -358,7 +369,7 @@ class _CalendarPageState extends State<CalendarPage> {
     try {
       final rows = await session.client
           .from(SupabaseTables.calendarEventPhotos)
-          .select('event_id,photo_path,photo_date,created_at');
+          .select('event_id,photo_bucket_id,photo_path,photo_date,created_at');
       return List<Map<String, dynamic>>.from(rows as List);
     } catch (_) {
       return const <Map<String, dynamic>>[];
@@ -547,9 +558,10 @@ class _CalendarPageState extends State<CalendarPage> {
         var pickingImage = false;
         var autoActionScheduled = false;
 
-        final currentPhotoUrl = userMemory?.publicPhotoUrl(session.client);
         final currentPhotoPath = userMemory?.photoPath;
-        final hasCurrentPhoto = currentPhotoUrl != null;
+        final currentPhotoBucket = userMemory?.photoBucketId;
+        final hasCurrentPhoto =
+            currentPhotoPath != null && currentPhotoPath.isNotEmpty;
 
         return StatefulBuilder(
           builder: (context, setSheetState) {
@@ -699,8 +711,11 @@ class _CalendarPageState extends State<CalendarPage> {
                 width: double.infinity,
               );
             } else if (showingCurrentPhoto) {
-              preview = Image.network(
-                currentPhotoUrl,
+              preview = CalendarPrivateImage(
+                client: session.client,
+                bucketId: currentPhotoBucket ??
+                    SupabaseTables.calendarDayPhotosBucket,
+                objectPath: currentPhotoPath,
                 fit: BoxFit.cover,
                 width: double.infinity,
                 errorBuilder: (_, __, ___) => _PhotoPlaceholder(
@@ -963,33 +978,53 @@ class _CalendarPageState extends State<CalendarPage> {
     setState(() => _saving = true);
 
     String? uploadedPath;
+    String? createdMemoryId;
     try {
       final dateKey = _formatDateKey(date);
       var nextPhotoPath = existingMemory?.photoPath;
+      var nextPhotoBucketId = existingMemory?.photoBucketId;
 
       if (result.removeCurrentPhoto) {
         nextPhotoPath = null;
+        nextPhotoBucketId = null;
       }
 
       if (result.hasNewPhoto) {
-        final extension = _normalizeExtension(result.fileExtension ?? 'jpg');
-        final objectPath =
-            '${session.user.id}/$dateKey/${DateTime.now().millisecondsSinceEpoch}.$extension';
-        await session.client.storage
-            .from(SupabaseTables.calendarDayPhotosBucket)
-            .uploadBinary(
-              objectPath,
+        final memoryId = existingMemory?.id ??
+            await _createEmptyDayMemory(
+              session,
+              dateKey: dateKey,
+            );
+        if (existingMemory == null) {
+          createdMemoryId = memoryId;
+        }
+        final reference = _storagePaths.dayPhoto(
+          coupleId: session.coupleId,
+          memoryId: memoryId,
+          extension: result.fileExtension ?? 'jpg',
+        );
+        await session.client.storage.from(reference.bucketId).uploadBinary(
+              reference.objectPath,
               result.photoBytes!,
               fileOptions: FileOptions(
-                contentType: _contentTypeFromExtension(extension),
+                contentType: _contentTypeFromExtension(
+                  CalendarStoragePaths.normalizeExtension(
+                    result.fileExtension ?? 'jpg',
+                  ),
+                ),
                 cacheControl: '3600',
               ),
             );
-        uploadedPath = objectPath;
-        nextPhotoPath = objectPath;
+        uploadedPath = reference.objectPath;
+        nextPhotoPath = reference.objectPath;
+        nextPhotoBucketId = reference.bucketId;
       }
 
       if (nextPhotoPath == null || nextPhotoPath.isEmpty) {
+        final previousPhoto = existingMemory?.photoPath;
+        if (previousPhoto != null && previousPhoto.isNotEmpty) {
+          await _deletePhotoFromStorage(session, previousPhoto);
+        }
         final existingId = existingMemory?.id;
         if (existingId != null && existingId.isNotEmpty) {
           await session.client
@@ -1008,27 +1043,28 @@ class _CalendarPageState extends State<CalendarPage> {
         if (existingId != null && existingId.isNotEmpty) {
           await session.client.from(SupabaseTables.calendarDayMemories).update(
             <String, dynamic>{
+              'photo_bucket_id': nextPhotoBucketId,
               'photo_path': nextPhotoPath,
               'updated_at': DateTime.now().toUtc().toIso8601String(),
             },
           ).eq('id', existingId);
         } else {
-          await session.client.from(SupabaseTables.calendarDayMemories).upsert(
+          await session.client.from(SupabaseTables.calendarDayMemories).update(
             <String, dynamic>{
-              'user_id': session.user.id,
-              'memory_date': dateKey,
+              'photo_bucket_id': nextPhotoBucketId,
               'photo_path': nextPhotoPath,
               'updated_at': DateTime.now().toUtc().toIso8601String(),
             },
-            onConflict: 'user_id,memory_date',
-          );
+          ).eq('id', createdMemoryId!);
         }
       }
 
       final previousPhoto = existingMemory?.photoPath;
       if (previousPhoto != null &&
           previousPhoto.isNotEmpty &&
-          previousPhoto != nextPhotoPath) {
+          previousPhoto != nextPhotoPath &&
+          nextPhotoPath != null &&
+          nextPhotoPath.isNotEmpty) {
         await _deletePhotoFromStorage(session, previousPhoto);
       }
       if (result.hasNewPhoto) {
@@ -1044,6 +1080,9 @@ class _CalendarPageState extends State<CalendarPage> {
       if (uploadedPath != null) {
         await _deletePhotoFromStorage(session, uploadedPath);
       }
+      if (createdMemoryId != null) {
+        await _deleteEmptyDayMemory(session, createdMemoryId);
+      }
       if (!mounted) {
         return;
       }
@@ -1055,6 +1094,39 @@ class _CalendarPageState extends State<CalendarPage> {
         setState(() => _saving = false);
       }
     }
+  }
+
+  Future<String> _createEmptyDayMemory(
+    _CalendarSession session, {
+    required String dateKey,
+  }) async {
+    final rows = await session.client
+        .from(SupabaseTables.calendarDayMemories)
+        .insert(
+          <String, dynamic>{
+            'user_id': session.user.id,
+            'memory_date': dateKey,
+            'photo_bucket_id': null,
+            'photo_path': null,
+            'updated_at': DateTime.now().toUtc().toIso8601String(),
+          },
+        )
+        .select('id')
+        .limit(1);
+    final firstRow = rows.first;
+    return firstRow['id'] as String;
+  }
+
+  Future<void> _deleteEmptyDayMemory(
+    _CalendarSession session,
+    String memoryId,
+  ) async {
+    try {
+      await session.client
+          .from(SupabaseTables.calendarDayMemories)
+          .delete()
+          .eq('id', memoryId);
+    } catch (_) {}
   }
 
   Future<void> _deletePhotoFromStorage(
@@ -2111,8 +2183,11 @@ class _FeaturedMemoryCardState extends State<_FeaturedMemoryCard> {
                       },
                       itemBuilder: (context, index) {
                         final memory = widget.memories[index];
-                        return Image.network(
-                          memory.publicPhotoUrl(widget.client) ?? '',
+                        return CalendarPrivateImage(
+                          client: widget.client,
+                          bucketId: memory.photoBucketId ??
+                              SupabaseTables.calendarDayPhotosBucket,
+                          objectPath: memory.photoPath ?? '',
                           fit: BoxFit.cover,
                           width: double.infinity,
                           height: double.infinity,
@@ -2383,7 +2458,9 @@ class _MemoryCalendarGrid extends StatelessWidget {
                         dayNumber: dayNumber,
                         isToday: isToday(date),
                         isSelected: isSelected,
-                        photoUrl: thumbnailMemory?.publicPhotoUrl(client),
+                        client: client,
+                        photoBucketId: thumbnailMemory?.photoBucketId,
+                        photoPath: thumbnailMemory?.photoPath,
                         events: dayEvents,
                         onTap: () => onDayTap(date, editableMemory),
                         onLongPress: () => onDayLongPress(date),
@@ -2406,7 +2483,9 @@ class _CalendarDayCell extends StatelessWidget {
     required this.dayNumber,
     required this.isToday,
     required this.isSelected,
-    required this.photoUrl,
+    required this.photoBucketId,
+    required this.photoPath,
+    required this.client,
     required this.events,
     required this.onTap,
     required this.onLongPress,
@@ -2416,7 +2495,9 @@ class _CalendarDayCell extends StatelessWidget {
   final int dayNumber;
   final bool isToday;
   final bool isSelected;
-  final String? photoUrl;
+  final String? photoBucketId;
+  final String? photoPath;
+  final SupabaseClient client;
   final List<_CalendarEvent> events;
   final VoidCallback onTap;
   final VoidCallback onLongPress;
@@ -2436,7 +2517,7 @@ class _CalendarDayCell extends StatelessWidget {
     final dayTextColor = isToday || isSelected
         ? _CalendarPalette.leather
         : _CalendarPalette.textPrimary;
-    final hasThumbnail = photoUrl != null && photoUrl!.isNotEmpty;
+    final hasThumbnail = photoPath != null && photoPath!.isNotEmpty;
     const radius = BorderRadius.zero;
 
     return Material(
@@ -2461,8 +2542,11 @@ class _CalendarDayCell extends StatelessWidget {
             fit: StackFit.expand,
             children: <Widget>[
               if (hasThumbnail)
-                Image.network(
-                  photoUrl!,
+                CalendarPrivateImage(
+                  client: client,
+                  bucketId:
+                      photoBucketId ?? SupabaseTables.calendarDayPhotosBucket,
+                  objectPath: photoPath!,
                   fit: BoxFit.cover,
                   errorBuilder: (_, __, ___) => const SizedBox.shrink(),
                 ),
@@ -3349,24 +3433,27 @@ class _CalendarEventDetailPageState extends State<_CalendarEventDetailPage> {
       final rows = <Map<String, dynamic>>[];
       for (final pickedFile in pickedFiles) {
         final bytes = await _readOptimizedPickedImageBytes(pickedFile);
-        final objectPath =
-            '${widget.session.user.id}/${_event.id}/${DateTime.now().microsecondsSinceEpoch}.jpg';
+        final reference = CalendarStoragePaths().eventPhoto(
+          coupleId: widget.session.coupleId,
+          eventId: _event.id,
+        );
         await widget.session.client.storage
-            .from(SupabaseTables.calendarEventPhotosBucket)
+            .from(reference.bucketId)
             .uploadBinary(
-              objectPath,
+              reference.objectPath,
               bytes,
               fileOptions: const FileOptions(
                 contentType: 'image/jpeg',
                 cacheControl: '3600',
               ),
             );
-        uploadedPaths.add(objectPath);
+        uploadedPaths.add(reference.objectPath);
         rows.add(
           <String, dynamic>{
             'event_id': _event.id,
             'user_id': widget.session.user.id,
-            'photo_path': objectPath,
+            'photo_bucket_id': reference.bucketId,
+            'photo_path': reference.objectPath,
             'photo_date': _dateKey(_event.startDate),
             'updated_at': DateTime.now().toUtc().toIso8601String(),
           },
@@ -3604,7 +3691,7 @@ class _CalendarEventDetailPageState extends State<_CalendarEventDetailPage> {
     }
   }
 
-  void _openPhotoPreview(String photoUrl) {
+  void _openPhotoPreview(_CalendarEventPhoto photo) {
     showDialog<void>(
       context: context,
       barrierColor: Colors.black.withValues(alpha: .86),
@@ -3618,8 +3705,10 @@ class _CalendarEventDetailPageState extends State<_CalendarEventDetailPage> {
                   minScale: .8,
                   maxScale: 4,
                   child: Center(
-                    child: Image.network(
-                      photoUrl,
+                    child: CalendarPrivateImage(
+                      client: widget.session.client,
+                      bucketId: photo.photoBucketId,
+                      objectPath: photo.photoPath,
                       fit: BoxFit.contain,
                       errorBuilder: (_, __, ___) => const Icon(
                         Icons.image_not_supported_outlined,
@@ -4084,7 +4173,7 @@ class _EventPhotoGrid extends StatelessWidget {
 
   final List<_CalendarEventPhoto> photos;
   final SupabaseClient client;
-  final ValueChanged<String> onOpenPhoto;
+  final ValueChanged<_CalendarEventPhoto> onOpenPhoto;
   final ValueChanged<_CalendarEventPhoto> onDeletePhoto;
 
   @override
@@ -4104,10 +4193,11 @@ class _EventPhotoGrid extends StatelessWidget {
           ),
           itemBuilder: (context, index) {
             final photo = photos[index];
-            final photoUrl = photo.publicPhotoUrl(client);
             return _EventPhotoTile(
-              photoUrl: photoUrl,
-              onTap: () => onOpenPhoto(photoUrl),
+              client: client,
+              bucketId: photo.photoBucketId,
+              photoPath: photo.photoPath,
+              onTap: () => onOpenPhoto(photo),
               onDelete: () => onDeletePhoto(photo),
             );
           },
@@ -4119,12 +4209,16 @@ class _EventPhotoGrid extends StatelessWidget {
 
 class _EventPhotoTile extends StatelessWidget {
   const _EventPhotoTile({
-    required this.photoUrl,
+    required this.client,
+    required this.bucketId,
+    required this.photoPath,
     required this.onTap,
     required this.onDelete,
   });
 
-  final String photoUrl;
+  final SupabaseClient client;
+  final String bucketId;
+  final String photoPath;
   final VoidCallback onTap;
   final VoidCallback onDelete;
 
@@ -4149,8 +4243,10 @@ class _EventPhotoTile extends StatelessWidget {
         child: Stack(
           fit: StackFit.expand,
           children: <Widget>[
-            Image.network(
-              photoUrl,
+            CalendarPrivateImage(
+              client: client,
+              bucketId: bucketId,
+              objectPath: photoPath,
               fit: BoxFit.cover,
               errorBuilder: (_, __, ___) => DecoratedBox(
                 decoration: BoxDecoration(
@@ -4696,6 +4792,7 @@ class _CalendarMemory {
     required this.id,
     required this.userId,
     required this.memoryDate,
+    required this.photoBucketId,
     required this.photoPath,
     required this.memoryNote,
   });
@@ -4703,20 +4800,11 @@ class _CalendarMemory {
   final String id;
   final String userId;
   final DateTime? memoryDate;
+  final String? photoBucketId;
   final String? photoPath;
   final String? memoryNote;
 
   bool get hasPhoto => photoPath != null && photoPath!.isNotEmpty;
-
-  String? publicPhotoUrl(SupabaseClient client) {
-    final path = photoPath;
-    if (path == null || path.isEmpty) {
-      return null;
-    }
-    return client.storage
-        .from(SupabaseTables.calendarDayPhotosBucket)
-        .getPublicUrl(path);
-  }
 
   factory _CalendarMemory.fromMap(
     Map<String, dynamic> row,
@@ -4728,6 +4816,7 @@ class _CalendarMemory {
       id: row['id'] as String? ?? '',
       userId: row['user_id'] as String? ?? '',
       memoryDate: parseDate(row['memory_date']),
+      photoBucketId: (row['photo_bucket_id'] as String?)?.trim(),
       photoPath:
           rawPhotoPath == null || rawPhotoPath.isEmpty ? null : rawPhotoPath,
       memoryNote:
@@ -4864,6 +4953,7 @@ class _CalendarEventPhoto {
     required this.id,
     required this.eventId,
     required this.userId,
+    required this.photoBucketId,
     required this.photoPath,
     required this.photoDate,
     required this.createdAt,
@@ -4872,15 +4962,10 @@ class _CalendarEventPhoto {
   final String id;
   final String eventId;
   final String userId;
+  final String photoBucketId;
   final String photoPath;
   final DateTime? photoDate;
   final DateTime createdAt;
-
-  String publicPhotoUrl(SupabaseClient client) {
-    return client.storage
-        .from(SupabaseTables.calendarEventPhotosBucket)
-        .getPublicUrl(photoPath);
-  }
 
   factory _CalendarEventPhoto.fromMap(
     Map<String, dynamic> row, {
@@ -4891,6 +4976,8 @@ class _CalendarEventPhoto {
       id: row['id'] as String? ?? '',
       eventId: row['event_id'] as String? ?? '',
       userId: row['user_id'] as String? ?? '',
+      photoBucketId: (row['photo_bucket_id'] as String?)?.trim() ??
+          SupabaseTables.calendarEventPhotosBucket,
       photoPath: (row['photo_path'] as String?)?.trim() ?? '',
       photoDate: parseDate(row['photo_date']),
       createdAt: parseCreatedAt(row['created_at']),
@@ -4918,8 +5005,10 @@ class _CalendarSession {
   const _CalendarSession({
     required this.client,
     required this.user,
+    required this.coupleId,
   });
 
   final SupabaseClient client;
   final User user;
+  final String coupleId;
 }

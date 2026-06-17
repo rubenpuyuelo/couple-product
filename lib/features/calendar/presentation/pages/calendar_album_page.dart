@@ -16,6 +16,7 @@ import '../../../../core/constants/app_icon_assets.dart';
 import '../../../../core/services/push_notification_service.dart';
 import '../../../../supabase/supabase_access.dart';
 import '../../../../supabase/supabase_tables.dart';
+import '../widgets/calendar_private_image.dart';
 import '../../../shared/presentation/widgets/app_asset_icon.dart';
 
 typedef MemoryNoteSaver = Future<bool> Function(String? note);
@@ -720,8 +721,9 @@ class _CalendarAlbumPageState extends State<CalendarAlbumPage> {
                                   );
                                 },
                                 child: _AlbumPageCard(
-                                  photoUrl:
-                                      memory.publicPhotoUrl(session.client),
+                                  client: session.client,
+                                  photoBucketId: memory.photoBucketId,
+                                  photoPath: memory.photoPath,
                                   song: memory.song,
                                   date: memory.memoryDate!,
                                   pageNumber: index + 1,
@@ -938,7 +940,9 @@ class _WoodPanel extends StatelessWidget {
 
 class _AlbumPageCard extends StatefulWidget {
   const _AlbumPageCard({
-    required this.photoUrl,
+    required this.client,
+    required this.photoBucketId,
+    required this.photoPath,
     required this.song,
     required this.date,
     required this.pageNumber,
@@ -950,7 +954,9 @@ class _AlbumPageCard extends StatefulWidget {
     required this.onPageSelected,
   });
 
-  final String? photoUrl;
+  final SupabaseClient client;
+  final String? photoBucketId;
+  final String? photoPath;
   final _AlbumSong? song;
   final DateTime date;
   final int pageNumber;
@@ -1518,7 +1524,9 @@ class _AlbumPageCardState extends State<_AlbumPageCard>
               SizedBox(
                 width: frameWidth,
                 child: _AlbumPhotoMemoryFrame(
-                  photoUrl: widget.photoUrl,
+                  client: widget.client,
+                  photoBucketId: widget.photoBucketId,
+                  photoPath: widget.photoPath,
                   photoHeight: photoHeight,
                   onTap: _flipToBack,
                 ),
@@ -1817,21 +1825,27 @@ class _AlbumDividerLine extends StatelessWidget {
 
 class _AlbumPhotoMemoryFrame extends StatelessWidget {
   const _AlbumPhotoMemoryFrame({
-    required this.photoUrl,
+    required this.client,
+    required this.photoBucketId,
+    required this.photoPath,
     required this.photoHeight,
     required this.onTap,
   });
 
-  final String? photoUrl;
+  final SupabaseClient client;
+  final String? photoBucketId;
+  final String? photoPath;
   final double photoHeight;
   final VoidCallback onTap;
 
   @override
   Widget build(BuildContext context) {
-    final image = photoUrl == null || photoUrl!.isEmpty
+    final image = photoPath == null || photoPath!.isEmpty
         ? const _AlbumImagePlaceholder()
-        : Image.network(
-            photoUrl!,
+        : CalendarPrivateImage(
+            client: client,
+            bucketId: photoBucketId ?? SupabaseTables.calendarDayPhotosBucket,
+            objectPath: photoPath!,
             fit: BoxFit.cover,
             width: double.infinity,
             height: double.infinity,
@@ -3674,6 +3688,7 @@ class _AlbumMemory {
     required this.id,
     required this.userId,
     required this.memoryDate,
+    required this.photoBucketId,
     required this.photoPath,
     required this.memoryNote,
     required this.song,
@@ -3682,21 +3697,12 @@ class _AlbumMemory {
   final String id;
   final String userId;
   final DateTime? memoryDate;
+  final String? photoBucketId;
   final String? photoPath;
   final String? memoryNote;
   final _AlbumSong? song;
 
   bool get hasPhoto => photoPath != null && photoPath!.isNotEmpty;
-
-  String? publicPhotoUrl(SupabaseClient client) {
-    final path = photoPath;
-    if (path == null || path.isEmpty) {
-      return null;
-    }
-    return client.storage
-        .from(SupabaseTables.calendarDayPhotosBucket)
-        .getPublicUrl(path);
-  }
 
   factory _AlbumMemory.fromMap(
     Map<String, dynamic> row,
@@ -3713,6 +3719,7 @@ class _AlbumMemory {
       id: row['id'] as String? ?? '',
       userId: row['user_id'] as String? ?? '',
       memoryDate: parseDate(row['memory_date']),
+      photoBucketId: (row['photo_bucket_id'] as String?)?.trim(),
       photoPath:
           rawPhotoPath == null || rawPhotoPath.isEmpty ? null : rawPhotoPath,
       memoryNote:

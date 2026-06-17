@@ -1,6 +1,6 @@
 begin;
 
-select plan(77);
+select plan(80);
 
 insert into auth.users (
   id,
@@ -403,12 +403,13 @@ with deleted as (
 select is(count(*)::integer, 0, 'C cross-couple delete affects zero rows')
 from deleted;
 
+select set_config('test.photo_path_cd', current_setting('test.couple_cd') || '/events/' || current_setting('test.event_cd') || '/photo.jpg', true);
 select lives_ok(
-  format(
-    $$ insert into public.calendar_event_photos (event_id, photo_path, photo_date)
-       values (%L, '20000000-0000-0000-0000-00000000000c/event/photo.jpg', '2026-08-01') $$,
-    current_setting('test.event_cd')
-  ),
+  format($$ insert into storage.objects (bucket_id, name, owner) values ('calendar-event-photos', %L, auth.uid()) $$, current_setting('test.photo_path_cd')),
+  'C can upload storage object for own event photo'
+);
+select lives_ok(
+  format($$ insert into public.calendar_event_photos (event_id, photo_path, photo_date) values (%L, %L, '2026-08-01') $$, current_setting('test.event_cd'), current_setting('test.photo_path_cd')),
   'C can insert photo for own event'
 );
 select set_config('test.photo_cd', id::text, true)
@@ -417,16 +418,20 @@ where event_id = current_setting('test.event_cd')::uuid;
 select throws_like(
   format(
     $$ insert into public.calendar_event_photos (event_id, photo_path, photo_date)
-       values (%L, 'bad/cross/photo.jpg', '2026-07-01') $$,
-    current_setting('test.event_ab')
+       values (%L, %L, '2026-07-01') $$,
+    current_setting('test.event_ab'),
+    current_setting('test.couple_cd') || '/events/' || current_setting('test.event_ab') || '/photo.jpg'
   ),
-  '%violates foreign key constraint "calendar_event_photos_event_couple_fkey"%',
+  '%photo_path must match row couple_id and event_id and reference an existing private Storage object%',
   'photo cannot point to event from another couple'
 );
 select throws_like(
-  $$ insert into public.calendar_event_photos (event_id, photo_path)
-     values ('99999999-9999-9999-9999-999999999999', 'bad/missing/photo.jpg') $$,
-  '%violates foreign key constraint%',
+  format(
+    $$ insert into public.calendar_event_photos (event_id, photo_path)
+       values ('99999999-9999-9999-9999-999999999999', %L) $$,
+    current_setting('test.couple_cd') || '/events/99999999-9999-9999-9999-999999999999/photo.jpg'
+  ),
+  '%photo_path must match row couple_id and event_id and reference an existing private Storage object%',
   'photo cannot point to missing event'
 );
 select lives_ok(
@@ -444,13 +449,29 @@ select throws_like(
   'plan_detail interaction requires uuid target'
 );
 select lives_ok(
-  $$ insert into public.calendar_day_memories (memory_date, photo_path)
-     values ('2026-08-01', '20000000-0000-0000-0000-00000000000c/day/photo.jpg') $$,
+  $$ insert into public.calendar_day_memories (memory_date)
+     values ('2026-08-01') $$,
   'C can insert day memory in own couple'
 );
 select set_config('test.memory_cd', id::text, true)
 from public.calendar_day_memories
 where memory_date = '2026-08-01';
+select set_config('test.day_photo_path_cd', current_setting('test.couple_cd') || '/days/' || current_setting('test.memory_cd') || '/photo.jpg', true);
+select lives_ok(
+  format($$ insert into storage.objects (bucket_id, name, owner) values ('calendar-day-photos', %L, auth.uid()) $$, current_setting('test.day_photo_path_cd')),
+  'C can upload storage object for own day memory'
+);
+select lives_ok(
+  format(
+    $$ update public.calendar_day_memories
+       set photo_bucket_id = 'calendar-day-photos',
+           photo_path = %L
+       where id = %L $$,
+    current_setting('test.day_photo_path_cd'),
+    current_setting('test.memory_cd')
+  ),
+  'C can attach valid private day photo reference'
+);
 
 reset role;
 set local role authenticated;

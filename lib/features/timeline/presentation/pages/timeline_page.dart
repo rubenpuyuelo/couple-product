@@ -7,8 +7,10 @@ import '../../../../app/theme/app_colors.dart';
 import '../../../../core/constants/app_icon_assets.dart';
 import '../../../../supabase/supabase_access.dart';
 import '../../../../supabase/supabase_tables.dart';
+import '../../../calendar/presentation/widgets/calendar_private_image.dart';
 import '../../../shared/presentation/widgets/app_asset_icon.dart';
 import '../../../shared/presentation/widgets/shared_loading_state.dart';
+import '../timeline_entries_mapper.dart';
 
 class _TimelineStyle {
   const _TimelineStyle._();
@@ -57,247 +59,6 @@ class _TimelinePageState extends State<TimelinePage> {
 
     final user = await SupabaseAccess.ensureUser(client);
     return _TimelineSession(client: client, user: user);
-  }
-
-  DateTime? _parseDate(Object? value) {
-    if (value is DateTime) {
-      return DateTime(value.year, value.month, value.day);
-    }
-    if (value is String) {
-      final parsed = DateTime.tryParse(value);
-      if (parsed != null) {
-        return DateTime(parsed.year, parsed.month, parsed.day);
-      }
-    }
-    return null;
-  }
-
-  DateTime _parseUpdatedAt(Object? value) {
-    if (value is DateTime) {
-      return value.toUtc();
-    }
-    if (value is String) {
-      return DateTime.tryParse(value)?.toUtc() ??
-          DateTime.fromMillisecondsSinceEpoch(0, isUtc: true);
-    }
-    return DateTime.fromMillisecondsSinceEpoch(0, isUtc: true);
-  }
-
-  List<_TimelineEntry> _buildEntries({
-    required SupabaseClient client,
-    required List<Map<String, dynamic>> memoryRows,
-    required List<Map<String, dynamic>> eventRows,
-    required List<Map<String, dynamic>> eventPhotoRows,
-  }) {
-    final entries = <_TimelineEntry>[];
-
-    for (final row in memoryRows) {
-      final date = _parseDate(row['memory_date']);
-      if (date == null) {
-        continue;
-      }
-
-      final updatedAt = _parseUpdatedAt(row['updated_at']);
-      final photoPath = _trimmedOrNull(row['photo_path'] as String?);
-      final note = _trimmedOrNull(row['memory_note'] as String?);
-      final songTitle = _trimmedOrNull(row['song_title'] as String?);
-      final songArtist = _trimmedOrNull(row['song_artist'] as String?);
-      final songCoverUrl = _trimmedOrNull(row['song_cover_url'] as String?);
-
-      if (photoPath != null) {
-        entries.add(
-          _TimelineEntry(
-            date: date,
-            updatedAt: updatedAt,
-            kind: _TimelineKind.photo,
-            title: note ?? '',
-            linkedSongTitle: songTitle == null
-                ? null
-                : songArtist == null
-                    ? songTitle
-                    : '$songTitle - $songArtist',
-            linkedSongCoverUrl: songCoverUrl,
-            imageUrls: <String>[
-              client.storage
-                  .from(SupabaseTables.calendarDayPhotosBucket)
-                  .getPublicUrl(photoPath),
-            ],
-          ),
-        );
-      }
-
-      if (songTitle != null && photoPath == null) {
-        entries.add(
-          _TimelineEntry(
-            date: date,
-            updatedAt: updatedAt,
-            kind: _TimelineKind.song,
-            title: songArtist == null ? songTitle : '$songTitle - $songArtist',
-            imageUrls: songCoverUrl == null
-                ? const <String>[]
-                : <String>[songCoverUrl],
-          ),
-        );
-      }
-
-      if (note != null && photoPath == null) {
-        entries.add(
-          _TimelineEntry(
-            date: date,
-            updatedAt: updatedAt,
-            kind: _TimelineKind.note,
-            title: note,
-          ),
-        );
-      }
-    }
-
-    for (final row in eventRows) {
-      final date = _parseDate(row['event_date']);
-      if (date == null) {
-        continue;
-      }
-
-      final endDate = _parseDate(row['end_date']);
-      final effectiveEndDate =
-          endDate == null || endDate.isBefore(date) ? date : endDate;
-      final title =
-          _trimmedOrNull(row['title'] as String?) ?? 'Fecha compartida';
-      final notes = _trimmedOrNull(row['notes'] as String?);
-      final location = _trimmedOrNull(row['location'] as String?);
-      final sourceKey = _trimmedOrNull(row['source_key'] as String?);
-      final isCountdown =
-          sourceKey != null && sourceKey.startsWith('countdown_');
-      final bodyParts = <String>[
-        if (location != null) location,
-        if (notes != null && !notes.startsWith('Sincronizado')) notes,
-      ];
-
-      entries.add(
-        _TimelineEntry(
-          date: date,
-          endDate: effectiveEndDate,
-          updatedAt: _parseUpdatedAt(row['updated_at']),
-          kind: isCountdown ? _TimelineKind.countdown : _TimelineKind.event,
-          title: title,
-          eventId: row['id'] as String?,
-          body: bodyParts.isEmpty ? null : bodyParts.join(' · '),
-        ),
-      );
-    }
-
-    for (final row in eventPhotoRows) {
-      final photoPath = _trimmedOrNull(row['photo_path'] as String?);
-      if (photoPath == null) {
-        continue;
-      }
-
-      final fallbackDate = _parseDate(row['photo_date']) ??
-          _parseDate(row['created_at']) ??
-          DateTime.fromMillisecondsSinceEpoch(0);
-      entries.add(
-        _TimelineEntry(
-          date: fallbackDate,
-          updatedAt: _parseUpdatedAt(row['updated_at']),
-          kind: _TimelineKind.photo,
-          title: 'Foto de evento',
-          eventId: row['event_id'] as String?,
-          imageUrls: <String>[
-            client.storage
-                .from(SupabaseTables.calendarEventPhotosBucket)
-                .getPublicUrl(photoPath),
-          ],
-        ),
-      );
-    }
-
-    final groupedEntries = _groupPhotosWithEvents(entries);
-
-    groupedEntries.sort((a, b) {
-      final dateCompare = a.date.compareTo(b.date);
-      if (dateCompare != 0) {
-        return dateCompare;
-      }
-      final kindCompare = a.kind.sortOrder.compareTo(b.kind.sortOrder);
-      if (kindCompare != 0) {
-        return kindCompare;
-      }
-      return a.updatedAt.compareTo(b.updatedAt);
-    });
-
-    return groupedEntries;
-  }
-
-  List<_TimelineEntry> _groupPhotosWithEvents(List<_TimelineEntry> entries) {
-    final eventEntries =
-        entries.where((entry) => entry.isEventGroup).toList(growable: false);
-    if (eventEntries.isEmpty) {
-      return entries;
-    }
-
-    final photosByEvent = <_TimelineEntry, List<String>>{};
-    final absorbedPhotos = <_TimelineEntry>{};
-
-    for (final entry in entries) {
-      if (entry.kind != _TimelineKind.photo || entry.imageUrls.isEmpty) {
-        continue;
-      }
-
-      final eventEntry = _eventEntryForPhoto(entry, eventEntries);
-      if (eventEntry == null) {
-        continue;
-      }
-
-      (photosByEvent[eventEntry] ??= <String>[]).addAll(entry.imageUrls);
-      absorbedPhotos.add(entry);
-    }
-
-    final groupedEntries = <_TimelineEntry>[];
-    for (final entry in entries) {
-      if (absorbedPhotos.contains(entry)) {
-        continue;
-      }
-
-      final eventPhotos = photosByEvent[entry];
-      if (eventPhotos == null || eventPhotos.isEmpty) {
-        groupedEntries.add(entry);
-        continue;
-      }
-
-      groupedEntries.add(
-        entry.copyWith(
-          imageUrls: <String>[
-            ...entry.imageUrls,
-            ...eventPhotos,
-          ],
-        ),
-      );
-    }
-
-    return groupedEntries;
-  }
-
-  _TimelineEntry? _eventEntryForPhoto(
-    _TimelineEntry photo,
-    List<_TimelineEntry> eventEntries,
-  ) {
-    final eventId = photo.eventId;
-    if (eventId != null && eventId.isNotEmpty) {
-      for (final eventEntry in eventEntries) {
-        if (eventEntry.eventId == eventId) {
-          return eventEntry;
-        }
-      }
-    }
-
-    for (final eventEntry in eventEntries) {
-      if (!photo.date.isBefore(eventEntry.date) &&
-          !photo.date.isAfter(eventEntry.effectiveEndDate)) {
-        return eventEntry;
-      }
-    }
-
-    return null;
   }
 
   @override
@@ -403,14 +164,16 @@ class _TimelinePageState extends State<TimelinePage> {
                       );
                     }
 
-                    final entries = _buildEntries(
-                      client: session.client,
+                    final entries = buildTimelineEntries(
                       memoryRows: memoriesSnapshot.data!,
                       eventRows: eventsSnapshot.data!,
                       eventPhotoRows: eventPhotosSnapshot.data!,
                     );
 
-                    return _TimelineContent(entries: entries);
+                    return _TimelineContent(
+                      client: session.client,
+                      entries: entries,
+                    );
                   },
                 );
               },
@@ -423,9 +186,13 @@ class _TimelinePageState extends State<TimelinePage> {
 }
 
 class _TimelineContent extends StatelessWidget {
-  const _TimelineContent({required this.entries});
+  const _TimelineContent({
+    required this.client,
+    required this.entries,
+  });
 
-  final List<_TimelineEntry> entries;
+  final SupabaseClient client;
+  final List<TimelineEntry> entries;
 
   @override
   Widget build(BuildContext context) {
@@ -443,7 +210,7 @@ class _TimelineContent extends StatelessWidget {
             if (entries.isEmpty)
               const _TimelineEmptyState()
             else
-              _TimelineList(entries: entries),
+              _TimelineList(client: client, entries: entries),
           ],
         ),
       ],
@@ -475,9 +242,13 @@ class _TimelineHeader extends StatelessWidget {
 }
 
 class _TimelineList extends StatelessWidget {
-  const _TimelineList({required this.entries});
+  const _TimelineList({
+    required this.client,
+    required this.entries,
+  });
 
-  final List<_TimelineEntry> entries;
+  final SupabaseClient client;
+  final List<TimelineEntry> entries;
 
   @override
   Widget build(BuildContext context) {
@@ -497,6 +268,7 @@ class _TimelineList extends StatelessWidget {
           previousDate.day != entry.date.day;
       children.add(
         _TimelineRow(
+          client: client,
           entry: entry,
           showDate: showDate,
           isLast: index == entries.length - 1,
@@ -579,12 +351,14 @@ class _TimelineYearDivider extends StatelessWidget {
 
 class _TimelineRow extends StatelessWidget {
   const _TimelineRow({
+    required this.client,
     required this.entry,
     required this.showDate,
     required this.isLast,
   });
 
-  final _TimelineEntry entry;
+  final SupabaseClient client;
+  final TimelineEntry entry;
   final bool showDate;
   final bool isLast;
 
@@ -629,7 +403,7 @@ class _TimelineRow extends StatelessWidget {
               bottom: isLast ? 0 : 14,
               top: showDate ? 0 : 4,
             ),
-            child: _TimelineEntryPanel(entry: entry),
+            child: _TimelineEntryPanel(client: client, entry: entry),
           ),
         ),
       ],
@@ -732,14 +506,18 @@ class _TimelineLeatherStitchPainter extends CustomPainter {
 }
 
 class _TimelineEntryPanel extends StatelessWidget {
-  const _TimelineEntryPanel({required this.entry});
+  const _TimelineEntryPanel({
+    required this.client,
+    required this.entry,
+  });
 
-  final _TimelineEntry entry;
+  final SupabaseClient client;
+  final TimelineEntry entry;
 
   @override
   Widget build(BuildContext context) {
     final textTheme = Theme.of(context).textTheme;
-    final isSong = entry.kind == _TimelineKind.song;
+    final isSong = entry.kind == TimelineKind.song;
 
     return DecoratedBox(
       decoration: BoxDecoration(
@@ -819,9 +597,13 @@ class _TimelineEntryPanel extends StatelessWidget {
                       ),
                     ),
                   ],
-                  if (entry.imageUrls.isNotEmpty) ...<Widget>[
+                  if (entry.allImageCount > 0) ...<Widget>[
                     const SizedBox(height: 10),
-                    _TimelineImageGrid(imageUrls: entry.imageUrls),
+                    _TimelineImageGrid(
+                      client: client,
+                      imageReferences: entry.imageReferences,
+                      externalImageUrls: entry.externalImageUrls,
+                    ),
                   ],
                   if (entry.linkedSongTitle != null) ...<Widget>[
                     const SizedBox(height: 8),
@@ -913,18 +695,31 @@ class _TimelineLinkedSong extends StatelessWidget {
 }
 
 class _TimelineImageGrid extends StatelessWidget {
-  const _TimelineImageGrid({required this.imageUrls});
+  const _TimelineImageGrid({
+    required this.client,
+    required this.imageReferences,
+    required this.externalImageUrls,
+  });
 
-  final List<String> imageUrls;
+  final SupabaseClient client;
+  final List<TimelineImageReference> imageReferences;
+  final List<String> externalImageUrls;
 
   @override
   Widget build(BuildContext context) {
-    if (imageUrls.length == 1) {
+    final itemCount = imageReferences.length + externalImageUrls.length;
+    if (itemCount == 1) {
       return ClipRRect(
         borderRadius: BorderRadius.circular(6),
         child: AspectRatio(
           aspectRatio: 16 / 9,
-          child: _TimelineNetworkImage(imageUrl: imageUrls.first),
+          child: _TimelineImageTile(
+            client: client,
+            imageReference:
+                imageReferences.isEmpty ? null : imageReferences.first,
+            externalImageUrl:
+                externalImageUrls.isEmpty ? null : externalImageUrls.first,
+          ),
         ),
       );
     }
@@ -936,45 +731,87 @@ class _TimelineImageGrid extends StatelessWidget {
         return Wrap(
           spacing: spacing,
           runSpacing: spacing,
-          children: imageUrls.map((imageUrl) {
-            return SizedBox(
-              width: itemWidth,
-              child: ClipRRect(
-                borderRadius: BorderRadius.circular(6),
-                child: AspectRatio(
-                  aspectRatio: 1,
-                  child: _TimelineNetworkImage(imageUrl: imageUrl),
+          children: <Widget>[
+            for (final imageReference in imageReferences)
+              _TimelineImageGridItem(
+                width: itemWidth,
+                child: _TimelineImageTile(
+                  client: client,
+                  imageReference: imageReference,
                 ),
               ),
-            );
-          }).toList(),
+            for (final externalImageUrl in externalImageUrls)
+              _TimelineImageGridItem(
+                width: itemWidth,
+                child: _TimelineImageTile(
+                  client: client,
+                  externalImageUrl: externalImageUrl,
+                ),
+              ),
+          ],
         );
       },
     );
   }
 }
 
-class _TimelineNetworkImage extends StatelessWidget {
-  const _TimelineNetworkImage({required this.imageUrl});
+class _TimelineImageGridItem extends StatelessWidget {
+  const _TimelineImageGridItem({
+    required this.width,
+    required this.child,
+  });
 
-  final String imageUrl;
+  final double width;
+  final Widget child;
 
   @override
   Widget build(BuildContext context) {
+    return SizedBox(
+      width: width,
+      child: ClipRRect(
+        borderRadius: BorderRadius.circular(6),
+        child: AspectRatio(
+          aspectRatio: 1,
+          child: child,
+        ),
+      ),
+    );
+  }
+}
+
+class _TimelineImageTile extends StatelessWidget {
+  const _TimelineImageTile({
+    required this.client,
+    this.imageReference,
+    this.externalImageUrl,
+  });
+
+  final SupabaseClient client;
+  final TimelineImageReference? imageReference;
+  final String? externalImageUrl;
+
+  @override
+  Widget build(BuildContext context) {
+    final imageReference = this.imageReference;
+    if (imageReference != null) {
+      return CalendarPrivateImage(
+        client: client,
+        bucketId: imageReference.bucketId,
+        objectPath: imageReference.objectPath,
+        fit: BoxFit.cover,
+        errorBuilder: _timelineImageErrorBuilder,
+      );
+    }
+
+    final imageUrl = externalImageUrl;
+    if (imageUrl == null || imageUrl.isEmpty) {
+      return _timelineImageErrorBuilder(context, Object(), StackTrace.current);
+    }
+
     return Image.network(
       imageUrl,
       fit: BoxFit.cover,
-      errorBuilder: (_, __, ___) => DecoratedBox(
-        decoration: BoxDecoration(
-          color: _TimelineStyle.leather.withValues(alpha: .12),
-        ),
-        child: const Center(
-          child: Icon(
-            Icons.image_not_supported_outlined,
-            color: _TimelineStyle.caramel,
-          ),
-        ),
-      ),
+      errorBuilder: _timelineImageErrorBuilder,
     );
   }
 }
@@ -982,7 +819,7 @@ class _TimelineNetworkImage extends StatelessWidget {
 class _TimelineKindBadge extends StatelessWidget {
   const _TimelineKindBadge({required this.kind});
 
-  final _TimelineKind kind;
+  final TimelineKind kind;
 
   @override
   Widget build(BuildContext context) {
@@ -1232,123 +1069,62 @@ class _TimelineSession {
   final User user;
 }
 
-class _TimelineEntry {
-  const _TimelineEntry({
-    required this.date,
-    required this.updatedAt,
-    required this.kind,
-    required this.title,
-    this.endDate,
-    this.eventId,
-    this.body,
-    this.imageUrls = const <String>[],
-    this.linkedSongTitle,
-    this.linkedSongCoverUrl,
-  });
-
-  final DateTime date;
-  final DateTime? endDate;
-  final DateTime updatedAt;
-  final _TimelineKind kind;
-  final String title;
-  final String? eventId;
-  final String? body;
-  final List<String> imageUrls;
-  final String? linkedSongTitle;
-  final String? linkedSongCoverUrl;
-
-  DateTime get effectiveEndDate {
-    final parsedEndDate = endDate;
-    if (parsedEndDate == null || parsedEndDate.isBefore(date)) {
-      return date;
-    }
-    return parsedEndDate;
-  }
-
-  bool get isEventGroup =>
-      kind == _TimelineKind.event || kind == _TimelineKind.countdown;
-
-  _TimelineEntry copyWith({
-    DateTime? updatedAt,
-    List<String>? imageUrls,
-  }) {
-    return _TimelineEntry(
-      date: date,
-      endDate: endDate,
-      updatedAt: updatedAt ?? this.updatedAt,
-      kind: kind,
-      title: title,
-      eventId: eventId,
-      body: body,
-      imageUrls: imageUrls ?? this.imageUrls,
-      linkedSongTitle: linkedSongTitle,
-      linkedSongCoverUrl: linkedSongCoverUrl,
-    );
-  }
-}
-
-enum _TimelineKind {
-  photo,
-  song,
-  event,
-  countdown,
-  note;
-
+extension _TimelineKindPresentation on TimelineKind {
   IconData get icon {
     return switch (this) {
-      _TimelineKind.photo => Icons.photo_camera_back_rounded,
-      _TimelineKind.song => Icons.music_note_rounded,
-      _TimelineKind.event => Icons.event_available_rounded,
-      _TimelineKind.countdown => Icons.hourglass_bottom_rounded,
-      _TimelineKind.note => Icons.edit_note_rounded,
+      TimelineKind.photo => Icons.photo_camera_back_rounded,
+      TimelineKind.song => Icons.music_note_rounded,
+      TimelineKind.event => Icons.event_available_rounded,
+      TimelineKind.countdown => Icons.hourglass_bottom_rounded,
+      TimelineKind.note => Icons.edit_note_rounded,
     };
   }
 
   String? get assetIcon {
     return switch (this) {
-      _TimelineKind.photo => AppIconAssets.esImagen,
-      _TimelineKind.song => AppIconAssets.esCancion,
-      _TimelineKind.event => AppIconAssets.eventoProgramado,
-      _TimelineKind.countdown => AppIconAssets.contador,
-      _TimelineKind.note => null,
+      TimelineKind.photo => AppIconAssets.esImagen,
+      TimelineKind.song => AppIconAssets.esCancion,
+      TimelineKind.event => AppIconAssets.eventoProgramado,
+      TimelineKind.countdown => AppIconAssets.contador,
+      TimelineKind.note => null,
     };
   }
 
   String get label {
     return switch (this) {
-      _TimelineKind.photo => 'Foto',
-      _TimelineKind.song => 'Cancion',
-      _TimelineKind.event => 'Plan',
-      _TimelineKind.countdown => 'Cuenta atras',
-      _TimelineKind.note => 'Nota',
+      TimelineKind.photo => 'Foto',
+      TimelineKind.song => 'Cancion',
+      TimelineKind.event => 'Plan',
+      TimelineKind.countdown => 'Cuenta atras',
+      TimelineKind.note => 'Nota',
     };
   }
 
   Color get color {
     return switch (this) {
-      _TimelineKind.photo => AppColors.accentBlue,
-      _TimelineKind.song => AppColors.accentRose,
-      _TimelineKind.event => AppColors.accentMint,
-      _TimelineKind.countdown => _TimelineStyle.gold,
-      _TimelineKind.note => AppColors.accentViolet,
-    };
-  }
-
-  int get sortOrder {
-    return switch (this) {
-      _TimelineKind.photo => 0,
-      _TimelineKind.song => 1,
-      _TimelineKind.countdown => 2,
-      _TimelineKind.event => 3,
-      _TimelineKind.note => 4,
+      TimelineKind.photo => AppColors.accentBlue,
+      TimelineKind.song => AppColors.accentRose,
+      TimelineKind.event => AppColors.accentMint,
+      TimelineKind.countdown => _TimelineStyle.gold,
+      TimelineKind.note => AppColors.accentViolet,
     };
   }
 }
 
-String? _trimmedOrNull(String? value) {
-  final trimmed = value?.trim();
-  if (trimmed == null || trimmed.isEmpty) {
-    return null;
-  }
-  return trimmed;
+Widget _timelineImageErrorBuilder(
+  BuildContext context,
+  Object error,
+  StackTrace? stackTrace,
+) {
+  return DecoratedBox(
+    decoration: BoxDecoration(
+      color: _TimelineStyle.leather.withValues(alpha: .12),
+    ),
+    child: const Center(
+      child: Icon(
+        Icons.image_not_supported_outlined,
+        color: _TimelineStyle.caramel,
+      ),
+    ),
+  );
 }

@@ -51,7 +51,7 @@ class _ScheduleWishlistItemSheetState extends State<ScheduleWishlistItemSheet> {
     final picked = await showDatePicker(
       context: context,
       initialDate: _selectedDate,
-      firstDate: DateTime(2025, 12),
+      firstDate: DateTime(2020, 1),
       lastDate: DateTime(DateTime.now().year + 10, 12, 31),
       builder: (context, child) => WishlistPickerTheme(child: child),
     );

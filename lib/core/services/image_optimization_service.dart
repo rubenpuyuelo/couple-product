@@ -133,7 +133,7 @@ class ImageOptimizationService {
 
   static String _targetPath(int dimension, int quality) {
     final stamp = DateTime.now().microsecondsSinceEpoch;
-    return '${Directory.systemTemp.path}/om_image_${stamp}_${dimension}_q$quality.jpg';
+    return '${Directory.systemTemp.path}/cp_image_${stamp}_${dimension}_q$quality.jpg';
   }
 
   static Future<void> _deleteUnusedCandidates(

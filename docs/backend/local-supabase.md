@@ -18,12 +18,11 @@ npx supabase stop
 
 ## Source of Truth
 
-`supabase/migrations/` is the source of truth for the database schema.
+`supabase/migrations/` is the single source of truth for the database schema.
 
-`supabase/schema.sql` is temporarily kept as a legacy reference to compare the
-baseline migration with the sanitized private-app schema. Do not add new changes
-directly to that file. Future schema changes must be introduced through a new
-migration.
+The legacy `supabase/schema.sql` snapshot was removed once baseline equivalence
+with `20260615171132_legacy_product_baseline.sql` was confirmed. All schema
+changes must be introduced through versioned migrations.
 
 The current baseline reproduces legacy behavior. It is not approved for external
 users until the multi-couple tenancy, RLS, and private storage migrations are

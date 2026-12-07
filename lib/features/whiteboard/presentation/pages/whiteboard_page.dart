@@ -1342,7 +1342,7 @@ class _WhiteboardPageState extends State<WhiteboardPage> {
           '${session.user.id}/whiteboard/archives/$archiveId.jpg';
       final jpegBytes = await _readOptimizedJpegBytesFromBytes(
         previewBytes,
-        prefix: 'om_whiteboard_archive',
+        prefix: 'cp_whiteboard_archive',
       );
 
       await session.client.storage
@@ -1651,7 +1651,7 @@ class _WhiteboardPageState extends State<WhiteboardPage> {
           ? File(picked.path)
           : await _writeTempImageFile(
               await picked.readAsBytes(),
-              prefix: 'om_whiteboard_pick',
+              prefix: 'cp_whiteboard_pick',
               extension: 'jpg',
             );
       sourceTempFile = picked.path.isEmpty ? sourceFile : null;
@@ -1769,7 +1769,7 @@ class _WhiteboardPageState extends State<WhiteboardPage> {
 
     final jpegBytes = await _readOptimizedJpegBytesFromBytes(
       previewBytes,
-      prefix: 'om_whiteboard_widget',
+      prefix: 'cp_whiteboard_widget',
     );
 
     await session.client.storage

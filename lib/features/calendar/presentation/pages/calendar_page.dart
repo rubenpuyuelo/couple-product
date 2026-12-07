@@ -78,7 +78,7 @@ class CalendarPage extends StatefulWidget {
 }
 
 class _CalendarPageState extends State<CalendarPage> {
-  static final DateTime _firstAvailableMonth = DateTime(2025, 12);
+  static final DateTime _firstAvailableMonth = DateTime(2020, 1);
   static const _weekdayLabels = <String>['L', 'M', 'X', 'J', 'V', 'S', 'D'];
   final CalendarStoragePaths _storagePaths = CalendarStoragePaths();
 
@@ -632,7 +632,7 @@ class _CalendarPageState extends State<CalendarPage> {
 
                 final extension = _pickExtension(currentPhotoPath);
                 tempFile = File(
-                  '${Directory.systemTemp.path}/om_reframe_${DateTime.now().millisecondsSinceEpoch}.$extension',
+                  '${Directory.systemTemp.path}/cp_reframe_${DateTime.now().millisecondsSinceEpoch}.$extension',
                 );
                 await tempFile.writeAsBytes(downloadedBytes, flush: true);
 
@@ -1174,7 +1174,7 @@ class _CalendarPageState extends State<CalendarPage> {
 
   Future<File> _writeTempCroppedFile(CroppedFile croppedFile) async {
     final tempFile = File(
-      '${Directory.systemTemp.path}/om_crop_${DateTime.now().microsecondsSinceEpoch}.jpg',
+      '${Directory.systemTemp.path}/cp_crop_${DateTime.now().microsecondsSinceEpoch}.jpg',
     );
     await tempFile.writeAsBytes(await croppedFile.readAsBytes(), flush: true);
     return tempFile;
@@ -3521,7 +3521,7 @@ class _CalendarEventDetailPageState extends State<_CalendarEventDetailPage> {
 
   Future<File> _writeTempPickedFile(XFile pickedFile) async {
     final tempFile = File(
-      '${Directory.systemTemp.path}/om_event_${DateTime.now().microsecondsSinceEpoch}.jpg',
+      '${Directory.systemTemp.path}/cp_event_${DateTime.now().microsecondsSinceEpoch}.jpg',
     );
     await tempFile.writeAsBytes(await pickedFile.readAsBytes(), flush: true);
     return tempFile;

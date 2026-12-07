@@ -25,7 +25,7 @@ class AppRoutes {
 class LastFmApiConstants {
   const LastFmApiConstants._();
 
-  static const baseUrl = 'http://ws.audioscrobbler.com/2.0/';
+  static const baseUrl = 'https://ws.audioscrobbler.com/2.0/';
   static const recentTracksMethod = 'user.getrecenttracks';
   static const topArtistsMethod = 'user.gettopartists';
   static const topTracksMethod = 'user.gettoptracks';
